@@ -26,7 +26,7 @@ public final class AuthServerConfig {
             .define("allowClientsWithoutMod", false);
 
     public static final ModConfigSpec.BooleanValue VALIDATE_WITH_API = BUILDER
-            .comment("Check tokens against the UnderMine API (signature, expiry, ban, role, token version)")
+            .comment("Check tokens against the authentication API (signature, expiry, ban, role, token version)")
             .define("validateWithApi", true);
 
     public static final ModConfigSpec.BooleanValue BIND_TOKEN_TO_PLAYER = BUILDER
@@ -34,8 +34,8 @@ public final class AuthServerConfig {
             .define("bindTokenToPlayer", true);
 
     public static final ModConfigSpec.ConfigValue<String> API_BASE_URL = BUILDER
-            .comment("Base URL of the UnderMine API used to validate tokens")
-            .define("apiBaseUrl", "https://staging.undermine.click");
+            .comment("Base URL of the authentication API used to validate tokens")
+            .define("apiBaseUrl", "https://api.example.com");
 
     public static final ModConfigSpec.ConfigValue<String> VALIDATE_ENDPOINT = BUILDER
             .comment("Path of the validate-token endpoint, appended to the API base URL")
@@ -64,6 +64,26 @@ public final class AuthServerConfig {
     public static final ModConfigSpec.IntValue AUTH_ATTEMPT_COOLDOWN_SECONDS = BUILDER
             .comment("Minimum delay between authentication attempts from one player")
             .defineInRange("authAttemptCooldownSeconds", 3, 0, 60);
+
+    public static final ModConfigSpec.BooleanValue CHAT_REPORT_ENABLED = BUILDER
+            .comment("Send in-game chat messages to the UnderMine API")
+            .define("chatReportEnabled", false);
+
+    public static final ModConfigSpec.ConfigValue<String> CHAT_REPORT_ENDPOINT = BUILDER
+            .comment("Chat ingest endpoint, appended to apiBaseUrl")
+            .define("chatReportEndpoint", "/api/v1.0/server-chat");
+
+    public static final ModConfigSpec.LongValue CHAT_REPORT_SERVER_ID = BUILDER
+            .comment("server_manifests.id in the UnderMine API")
+            .defineInRange("chatReportServerId", 0L, 0L, Long.MAX_VALUE);
+
+    public static final ModConfigSpec.ConfigValue<String> CHAT_REPORT_TOKEN = BUILDER
+            .comment("Shared X-Internal-Token for chat ingest; can also be set via UNDERMINE_CHAT_TOKEN")
+            .define("chatReportToken", "");
+
+    public static final ModConfigSpec.IntValue CHAT_REPORT_TIMEOUT_SECONDS = BUILDER
+            .comment("Timeout for the chat ingest HTTP request")
+            .defineInRange("chatReportTimeoutSeconds", 5, 1, 30);
 
     public static final ModConfigSpec.IntValue CHAT_LOCAL_RADIUS = BUILDER
             .comment("Maximum distance in blocks for messages in the local chat channel")

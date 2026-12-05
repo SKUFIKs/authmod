@@ -16,20 +16,22 @@ import com.google.gson.JsonParser;
 
 import net.neoforged.fml.loading.FMLPaths;
 
-import ru.undermine.authmod.AuthMod;
+import ru.undermine.authmod.auth.AuthLog;
+import ru.undermine.authmod.auth.GlobalStorage;
 import ru.undermine.authmod.auth.SessionStore;
 
 /**
- * Client-side memory of account names that have successfully logged in or registered
- * on this installation. It is only a hint: the auth API deliberately does not reveal
- * whether an account exists, so a player on a fresh client still gets a /reg prompt
- * with a /log fallback.
+ * Per-user list of account names that have successfully logged in or registered on this
+ * machine. Stored outside the instance config directory so every Prism/Minecraft instance
+ * sees the same history.
  *
- * <p>Stored in {@code config/authmod-accounts.json}.
+ * <p>It is only a UI hint: the auth API deliberately does not reveal whether an account
+ * exists. A fresh client still gets a /reg prompt with a /log fallback.
  */
 public final class AccountHints {
     private static final String FILE_NAME = "authmod-accounts.json";
     private static final Set<String> LOGINS = new LinkedHashSet<>();
+    private static boolean loaded;
 
     private AccountHints() {
     }
@@ -50,6 +52,11 @@ public final class AccountHints {
         return LOGINS.contains(normalized);
     }
 
+    public static synchronized int count() {
+        ensureLoaded();
+        return LOGINS.size();
+    }
+
     public static synchronized void remember(String login) {
         if (login == null || login.isBlank()) {
             return;
@@ -57,14 +64,34 @@ public final class AccountHints {
         ensureLoaded();
         if (LOGINS.add(login.trim().toLowerCase(Locale.ROOT))) {
             save();
+            AuthLog.LOGGER.debug("[auth] Remembered account: {} (known accounts on this device: {})",
+                    login, LOGINS.size());
         }
     }
 
     private static void ensureLoaded() {
-        Path path = file();
-        if (!Files.isRegularFile(path)) {
+        if (loaded) {
             return;
         }
+        loaded = true;
+
+        Path path = file();
+        if (Files.isRegularFile(path)) {
+            load(path);
+            return;
+        }
+
+        // Migrate the old per-instance file once so existing users keep the /log hint.
+        Path legacy = FMLPaths.CONFIGDIR.get().resolve(FILE_NAME);
+        if (Files.isRegularFile(legacy)) {
+            load(legacy);
+            AuthLog.LOGGER.info("[auth] Migrated {} account hint(s) from the instance config to {}",
+                    LOGINS.size(), path);
+            save();
+        }
+    }
+
+    private static void load(Path path) {
         try {
             JsonObject json = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
             if (json.has("logins") && json.get("logins").isJsonArray()) {
@@ -79,7 +106,7 @@ public final class AccountHints {
                 }
             }
         } catch (IOException | RuntimeException e) {
-            AuthMod.LOGGER.debug("Could not read account hints: {}", e.toString());
+            AuthLog.LOGGER.debug("[auth] Could not read account hints from {}: {}", path, e.toString());
         }
     }
 
@@ -97,11 +124,11 @@ public final class AccountHints {
             }
             Files.writeString(path, json.toString(), StandardCharsets.UTF_8);
         } catch (IOException | RuntimeException e) {
-            AuthMod.LOGGER.debug("Could not save account hints: {}", e.toString());
+            AuthLog.LOGGER.debug("[auth] Could not save account hints: {}", e.toString());
         }
     }
 
     private static Path file() {
-        return FMLPaths.CONFIGDIR.get().resolve(FILE_NAME);
+        return GlobalStorage.file(FILE_NAME);
     }
 }

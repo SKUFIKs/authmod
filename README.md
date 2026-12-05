@@ -1,13 +1,28 @@
 # UnderMine Auth Mod
 
-Мод авторизации для **NeoForge 1.21.1 (21.1.265)**. Работает на клиенте и на сервере:
-проверяет bearer-токен от API UnderMine, пускает авторизованных игроков в мир, а
+Мод авторизации для **NeoForge 1.21.1**. Сборка выполняется против **21.1.262**,
+заявлена совместимость со всей линейкой **21.1.x** (21.1.1–21.1.267).
+Работает на клиенте и на сервере:
+проверяет bearer-токен от внешнего API авторизации, пускает авторизованных игроков в мир, а
 неавторизованных держит в ограниченном режиме (limbo) до входа или регистрации.
 
-- API по умолчанию: `https://staging.undermine.click`
-- API-репозиторий модом не изменяется — используются только публичные эндпоинты
+- Адрес API по умолчанию (заглушка): `https://api.example.com` — укажите свой в конфиге.
+- Внешний API модом не изменяется — используются только эндпоинты
   `/api/v1.0/login`, `/api/v1.0/register`, `/api/v1.0/validate-token`.
 - Интеграция с лаунчером UnderMine: токен, адрес API и device id передаются в игру.
+- Опциональный серверный репортинг игрового чата в UnderMine API (без RCON).
+
+### Персональная настройка API
+
+`https://api.example.com` — только пример. У каждого клиента и сервера должен быть свой
+адрес API:
+
+- клиент: `apiBaseUrl` в `config/authmod-client.toml`;
+- сервер: `apiBaseUrl` в `config/authmod-server.toml`;
+- лаунчер: `Api:BaseUrl` в `appsettings.json` или `API__BaseUrl` в `.env`;
+- переменная `UNDERMINE_API_URL` (от лаунчера) имеет приоритет на клиенте.
+
+Клиент и сервер должны указывать на один и тот же API.
 
 ---
 
@@ -99,6 +114,23 @@
 - Повторные попытки ограничены: клиентская пауза 1.5 с, серверная
   `authAttemptCooldownSeconds` (по умолчанию 3 с).
 
+### Подтверждение через Telegram
+
+Если API требует подтверждение аккаунта, после `/reg` или `/log` мод показывает ссылку
+на Telegram-бота. Откройте её, получите 6-значный код и выполните:
+
+```text
+/verify <код>
+```
+
+Если ссылка истекла или код не пришёл, запросите новую ссылку:
+
+```text
+/resend
+```
+
+Токен сохраняется только после успешного `/verify` и сразу отправляется текущему серверу.
+
 ### Подсказка `/log` или `/reg`
 
 API намеренно не сообщает, существует ли аккаунт (защита от перебора), поэтому мод
@@ -125,7 +157,8 @@ API намеренно не сообщает, существует ли акка
 Экран позволяет:
 
 - войти по логину и паролю;
-- зарегистрироваться (с автоматическим входом);
+- зарегистрироваться и подтвердить аккаунт через Telegram;
+- открыть Telegram, скопировать команду для бота или запросить новую ссылку;
 - выйти из аккаунта (удаляет сохранённую сессию);
 - увидеть текущий адрес API и статус.
 
@@ -151,8 +184,8 @@ API намеренно не сообщает, существует ли акка
 - **напоминания** — в чат и над хотбаром раз в `reminderSeconds` секунд;
 - **таймер** — обратный отсчёт до отключения (см. ниже).
 
-Клиентские команды `/log` и `/reg` работают даже при заблокированном чате, потому что
-обрабатываются локально.
+Клиентские команды `/log`, `/reg`, `/verify` и `/resend` работают даже при заблокированном
+чате, потому что обрабатываются локально.
 
 На встроенном сервере (singleplayer/LAN-хост) ограничения по умолчанию **не применяются**
 (`enforceOnIntegratedServer = false`), чтобы не ломать одиночную игру. На выделенном
@@ -192,7 +225,7 @@ authTimeoutSeconds = 120   # 0 — таймер выключен
 ### Клиент
 
 ```toml
-apiBaseUrl = "https://staging.undermine.click"
+apiBaseUrl = "https://api.example.com"
 loginEndpoint = "/api/v1.0/login"
 registerEndpoint = "/api/v1.0/register"
 validateEndpoint = "/api/v1.0/validate-token"
@@ -207,17 +240,19 @@ sendTokenToServers = true
 
 | Параметр | По умолчанию | Описание |
 |---|---|---|
-| `apiBaseUrl` | `https://staging.undermine.click` | Адрес API; переопределяется `UNDERMINE_API_URL` от лаунчера |
+| `apiBaseUrl` | `https://api.example.com` | Адрес API; переопределяется `UNDERMINE_API_URL` от лаунчера |
 | `loginEndpoint` | `/api/v1.0/login` | Путь входа |
 | `registerEndpoint` | `/api/v1.0/register` | Путь регистрации |
 | `validateEndpoint` | `/api/v1.0/validate-token` | Путь проверки токена |
+| `telegramConfirmEndpoint` | `/api/v1.0/auth/telegram/confirm` | Подтверждение кода из Telegram |
+| `telegramResendEndpoint` | `/api/v1.0/auth/telegram/resend` | Перевыпуск ссылки Telegram |
 | `httpTimeoutSeconds` | `15` | Таймаут запросов к API |
 | `requireToken` | `true` | Кикать без токена **на серверах без мода** |
 | `kickOnExpiredToken` | `true` | Кикать при истёкшем `exp` |
 | `disconnectWhenInvalid` | `true` | Кикать, если API отклонил токен (сервер без мода) |
 | `disconnectOnValidationError` | `false` | Кикать, если проверка недоступна |
 | `notifyOnJoin` | `true` | Писать в чат статус токена при входе |
-| `sendTokenToServers` | `true` | Участвовать в handshake и отправлять токен после `/log`/`/reg` |
+| `sendTokenToServers` | `true` | Участвовать в handshake и отправлять токен после `/log`, `/reg` или `/verify` |
 
 ### Сервер
 
@@ -228,7 +263,7 @@ enforceOnIntegratedServer = false
 allowClientsWithoutMod = false
 validateWithApi = true
 bindTokenToPlayer = true
-apiBaseUrl = "https://staging.undermine.click"
+apiBaseUrl = "https://api.example.com"
 validateEndpoint = "/api/v1.0/validate-token"
 httpTimeoutSeconds = 10
 validationCacheSeconds = 300
@@ -236,6 +271,11 @@ disconnectOnValidationError = false
 reminderSeconds = 8
 authTimeoutSeconds = 120
 authAttemptCooldownSeconds = 3
+chatReportEnabled = false
+chatReportEndpoint = "/api/v1.0/server-chat"
+chatReportServerId = 0
+chatReportToken = ""
+chatReportTimeoutSeconds = 5
 ```
 
 | Параметр | По умолчанию | Описание |
@@ -246,7 +286,7 @@ authAttemptCooldownSeconds = 3
 | `allowClientsWithoutMod` | `false` | Пускать клиентов без мода (они не смогут авторизоваться) |
 | `validateWithApi` | `true` | Проверять токены через API |
 | `bindTokenToPlayer` | `true` | Требовать совпадения ника из токена с ником игрока |
-| `apiBaseUrl` | staging | Адрес API для проверки токенов |
+| `apiBaseUrl` | `https://api.example.com` | Адрес API для проверки токенов (задайте свой) |
 | `validateEndpoint` | `/api/v1.0/validate-token` | Путь проверки |
 | `httpTimeoutSeconds` | `10` | Таймаут проверки |
 | `validationCacheSeconds` | `300` | Кэш принятых токенов; `0` — без кэша |
@@ -254,9 +294,36 @@ authAttemptCooldownSeconds = 3
 | `reminderSeconds` | `8` | Период напоминаний |
 | `authTimeoutSeconds` | `120` | Таймер авторизации; `0` — выключен |
 | `authAttemptCooldownSeconds` | `3` | Пауза между попытками `/log` |
+| `chatReportEnabled` | `false` | Отправлять чат авторизованных игроков в UnderMine API |
+| `chatReportEndpoint` | `/api/v1.0/server-chat` | Путь chat ingest, добавляется к `apiBaseUrl` |
+| `chatReportServerId` | `0` | `server_manifests.id` этого сервера в API (виден в админке) |
+| `chatReportToken` | — | Общий `X-Internal-Token`; лучше задавать через `UNDERMINE_CHAT_TOKEN` |
+| `chatReportTimeoutSeconds` | `5` | Таймаут HTTP-запроса chat ingest |
 
 > Клиент и сервер должны использовать один и тот же API: клиент получает токен там, где
 > логинится, а сервер проверяет его через свой `apiBaseUrl`.
+
+### Репортинг чата
+
+Серверный listener ловит `ServerChatEvent` после проверки limbo и отправляет только
+сообщения авторизованных игроков (если `enabled = true`; при выключенной авторизации —
+всех игроков). Сообщения уходят асинхронно в API:
+
+```json
+{ "serverId": 1, "playerUuid": "…", "playerName": "Steve",
+  "message": "hello", "sentAt": 1796400000123 }
+```
+
+- HTTP-заголовок: `X-Internal-Token: <chatReportToken>`.
+- Очередь ограничена 1024 сообщениями; при недоступном API старые сообщения
+  отбрасываются, серверный тик не блокируется.
+- В API должны быть включены `ServerChat__Enabled=true` и тот же
+  `ServerChat__InternalToken`, иначе ingest вернёт `503`/`401`.
+- Токен удобно сгенерировать командой `openssl rand -hex 32` (64 символа).
+- `UNDERMINE_CHAT_TOKEN` и `UNDERMINE_CHAT_SERVER_ID` имеют приоритет над TOML — удобно
+  для секретов в контейнере/Pterodactyl.
+- Сообщения хранятся в `server_chat_messages` и видны в админке на вкладке **Chat**;
+  срок хранения задаётся `ServerChat__RetentionDays`.
 
 ---
 
@@ -276,7 +343,7 @@ authAttemptCooldownSeconds = 3
 Настройка API в лаунчере:
 
 - `appsettings.json` → `Api:BaseUrl`
-- или `.env` → `API__BaseUrl` (например, `https://staging.undermine.click`)
+- или `.env` → `API__BaseUrl` (например, `https://api.example.com`)
 
 Мод можно использовать и без лаунчера: тогда токен вводится командами `/log`/`/reg` или
 через экран аккаунта; адрес API задаётся в `authmod-client.toml`.
@@ -289,11 +356,100 @@ authAttemptCooldownSeconds = 3
 |---|---|---|
 | `authmod-client.toml` | `config/` | Клиентский конфиг |
 | `authmod-server.toml` | `config/` или `saves/<мир>/serverconfig/` | Серверный конфиг |
-| `authmod-session.json` | `config/` | Токен последнего успешного входа (POSIX `600`) |
-| `authmod-accounts.json` | `config/` | Имена аккаунтов для подсказки `/log` vs `/reg` |
-| `authmod-device.json` | `config/` | Стабильный id устройства для регистрации |
+| `authmod-session.json` | `config/` | Токен последнего успешного входа в этом инстансе (POSIX `600`) |
+| `authmod-messages.json` | `config/` | Тексты уведомлений и цвета (см. раздел «Уведомления и цвета») |
+| `authmod-accounts.json` | `%AppData%/UnderMine/` | Имена аккаунтов для подсказки `/log` vs `/reg` (общие для всех инстансов) |
+| `device-id` | `%AppData%/UnderMine/` | Fallback id устройства, общий с лаунчером |
 
-Лаунчер дополнительно хранит свою сессию в `%AppData%/UnderMine/`.
+На Linux используется `~/.config/UnderMine/`, на macOS — `~/Library/Application Support/UnderMine/`.
+Старый per-instance файл `config/authmod-device.json` больше не используется: device id
+теперь общий для всей машины.
+
+## Устройство и лимиты API
+
+API по умолчанию разрешает **2 аккаунта на устройство** (`Registration__MaxAccountsPerDevice`)
+и **4 аккаунта на IP/подсеть** (`Registration__MaxAccountsPerIp`). Раньше device id мода
+хранился в `config` каждого инстанса, поэтому каждый новый Prism-инстанс получал новый id
+и мог обойти лимит. Теперь id определяется так (в порядке приоритета):
+
+1. `UNDERMINE_DEVICE_ID` от лаунчера;
+2. OS machine id (Windows MachineGuid, Linux `/etc/machine-id`, macOS IOPlatformUUID),
+   захешированный SHA-256 — **точно так же, как в лаунчере**;
+3. общий fallback `%AppData%/UnderMine/device-id`.
+
+Один компьютер → один device id, независимо от количества инстансов. При превышении
+лимита API вернёт `429 DEVICE_LIMIT` или `429 IP_LIMIT`; мод покажет короткое сообщение,
+а в лог запишет код, request id и замаскированный device id.
+
+## Логи и диагностика
+
+Логи пишутся в обычные `logs/latest.log` (INFO) и `logs/debug.log` (DEBUG). Все сообщения
+мода начинаются с `[auth]`; пароли и токены **никогда** не логируются, device id
+маскируется (`первые 8 символов…(длина)`).
+
+Что искать:
+
+```text
+[auth] Client start: api=..., device=4f3a2c1d…(64) (OS machine id)
+[auth] Known accounts on this device: 2
+[auth] Registration attempt: login=player, device=4f3a2c1d…(64), endpoint=...
+[auth] Registration failed: login=player, device=..., http=429, code=DEVICE_LIMIT,
+       message=Account limit exceeded for this device (2)., requestId=...
+[auth] Login OK: login=player, userId=3, http=200, requestId=...
+[auth] Handshake: player=player, uuid=..., tokenPresent=true, knownAccount=true
+[auth] Handshake token claims: player=player, name=player userId=3 role=user expires=...
+[auth] Token validation: valid, http=200, requestId=..., durationMs=...
+[auth] Authenticated (handshake): player=player, ...
+[auth] Player entered limbo: player=player, uuid=..., timeout=120s
+```
+
+Если непонятно, почему аккаунт не создаётся: проверьте `device=` в строках
+`Registration attempt` и `Registration failed` — он должен совпадать у всех инстансов.
+Если в логе `DEVICE_LIMIT`, на этом устройстве уже достигнут лимит API (по умолчанию 2):
+используйте `/log` для существующего аккаунта. Если `IP_LIMIT` — ограничение сети.
+
+## Уведомления и цвета
+
+Все информационные сообщения и цвета вынесены в
+**`config/authmod-messages.json`**. Файл создаётся при первом запуске со всеми ключами
+и пустыми значениями. Пустая строка означает «использовать встроенный локализованный
+текст»; заполненная — свой текст.
+
+```json
+{
+  "colors": {
+    "info": "#FFFF55",
+    "warning": "#FFAA00",
+    "error": "#FF5555",
+    "success": "#55FF55"
+  },
+  "client": {
+    "noServer": "Сначала подключитесь к серверу.",
+    "errorDeviceLimit": "Лимит аккаунтов на устройстве. Войдите: /log <пароль>.",
+    "joinValidated": "Вы вошли как %s, токен до %s."
+  },
+  "server": {
+    "loginReminder": "Вход: /log <пароль>",
+    "registerReminder": "Регистрация: /reg <пароль> <пароль>",
+    "countdownLogin": "Осталось: %s с • /log <пароль>",
+    "countdownRegister": "Осталось: %s с • /reg <пароль> <пароль>",
+    "timeout": "Время авторизации истекло (%s с)."
+  }
+}
+```
+
+- **Цвета**: `#RRGGBB` или названия Minecraft (`yellow`, `gold`, `red`, `green`,
+  `aqua`, `white`, ...). Категории: `info`, `warning`, `error`, `success`;
+  они применяются к соответствующим уведомлениям.
+- **`client`** — сообщения команд `/log`/`/reg`, ошибки API, вход через экран аккаунта.
+- **`server`** — сообщения limbo, напоминания, countdown, причины отказа, таймаут
+  (их видит игрок; правятся на сервере).
+- **`%s`** — подстановки. Для напоминаний/таймера это секунды, для входа/аккаунта —
+  имя аккаунта, для ошибок — текст ошибки. Лишние `%s` безопасно игнорируются.
+- Файл перечитывается автоматически при изменении — перезапуск не обязателен.
+- Серверные сообщения цветные с точки зрения сервера; клиентский файл не влияет на
+  сообщения, присланные сервером.
+
 
 ---
 
@@ -316,8 +472,13 @@ authAttemptCooldownSeconds = 3
 - сборка URL и live-проверка логина/валидации (по желанию):
 
 ```bash
-AUTHMOD_LIVE_LOGIN=user AUTHMOD_LIVE_PASSWORD=pass ./gradlew test --tests '*AuthApiLiveTest'
+AUTHMOD_LIVE_API=https://api.example.com \
+AUTHMOD_LIVE_LOGIN=user \
+AUTHMOD_LIVE_PASSWORD=pass \
+./gradlew test --tests '*AuthApiLiveTest'
 ```
+
+`AUTHMOD_LIVE_API` обязателен — укажите адрес своего API.
 
 > На Windows с не-ASCII символами в пути Gradle не запускает test-worker (проблема
 > кодировки argfile). Запускайте тесты из ASCII-пути, например через junction:
@@ -337,11 +498,17 @@ AUTHMOD_LIVE_LOGIN=user AUTHMOD_LIVE_PASSWORD=pass ./gradlew test --tests '*Auth
 | Проверка | Что делает |
 |---|---|
 | `Build & unit tests` | `gradlew build`: компиляция, unit-тесты и проверка содержимого jar |
+| `NeoForge 21.1.x compatibility` | Сборка и тесты против минимальной поддерживаемой версии NeoForge (21.1.1) |
 | `Server smoke test` | Поднимает dev-сервер и проверяет, что мод загружается без ошибок |
 | `Gradle wrapper validation` | Проверяет целостность `gradle-wrapper.jar` |
-| `CodeQL analysis` | Статический анализ Java (`security-and-quality`) |
+| `CodeQL analysis` | Анализ Java (`security-and-quality`); SARIF сохраняется в артефакт |
 | `Secret scan` | gitleaks: токены, ключи и пароли в истории коммитов |
-| `Dependency review` | Уязвимые зависимости в pull request |
+| `Dependency review` | Уязвимые зависимости в PR (опционально, требует GHAS для приватного репозитория) |
+
+CodeQL-анализ и gitleaks работают без GitHub Advanced Security. Чтобы публиковать
+результаты CodeQL в Security tab, включите code scanning и задайте переменную
+`CODEQL_UPLOAD=true`; для `Dependency review` на приватном репозитории нужна
+переменная `DEPENDENCY_REVIEW=true` и GHAS.
 
 Как включить обязательные проверки, CODEOWNERS, secret scanning, Dependabot и
 push protection — см. [`.github/BRANCH_PROTECTION.md`](.github/BRANCH_PROTECTION.md).
@@ -374,6 +541,8 @@ push protection — см. [`.github/BRANCH_PROTECTION.md`](.github/BRANCH_PROTEC
   отзыв токена через `token_version`.
 - Лимиты API: вход/валидация ограничены по IP; клиентские `/log`/`/reg` идут с IP игрока,
   а серверная валидация — с IP сервера, поэтому кэш особенно полезен при массовых входах.
+- API разрешает 2 аккаунта на устройство и 4 на IP/подсеть (значения по умолчанию).
+  Device id теперь общий для машины, поэтому лимит нельзя обойти новым инстансом.
 
 ---
 
@@ -382,6 +551,8 @@ push protection — см. [`.github/BRANCH_PROTECTION.md`](.github/BRANCH_PROTEC
 | Симптом | Причина / решение |
 |---|---|
 | `UnderMine: no authorization token` | Игра запущена не через лаунчер. Войдите через `/log`/`/reg` или экран аккаунта |
+| `Account limit reached for this device` | API уже видит 2 аккаунта на этом устройстве. Войдите существующим аккаунтом через `/log`; подробности — в `[auth] Registration failed` |
+| `Too many registrations from this network` | Достигнут лимит API на IP/подсеть; попробуйте позже или с другой сети |
 | `did not authenticate within N seconds` | Истёк `authTimeoutSeconds`; увеличьте значение или войдите быстрее |
 | `token belongs to the account X, but the game is logged in as Y` | Ник в игре не совпадает с аккаунтом. Запускайте через лаунчер или задайте тот же ник |
 | `the server rejected your token` | Токен истёк/отозван/забанен — войдите заново |
@@ -413,7 +584,12 @@ src/main/java/ru/undermine/authmod/
 │   ├── AuthGuard.java           # локальные проверки на клиенте
 │   ├── LauncherTokenProvider.java # источники токена
 │   ├── SessionStore.java        # сохранённая сессия
-│   ├── DeviceIdProvider.java    # deviceID для регистрации
+│   ├── GlobalStorage.java       # общий каталог, machine id, SHA-256
+│   ├── DeviceIdProvider.java    # общий deviceID для регистрации
+│   ├── AuthLog.java             # логи и маскирование
+│   ├── MessageConfig.java       # authmod-messages.json: тексты и цвета
+│   ├── ChatReportPayload.java   # JSON для chat ingest
+│   └── HttpJson.java            # асинхронный HTTP-клиент (без логирования тел)
 ├── net/
 │   ├── AuthCrypto.java          # X25519 + HKDF + AES-GCM
 │   ├── AuthChallengePayload.java
@@ -426,7 +602,8 @@ src/main/java/ru/undermine/authmod/
 │   └── ServerAuth.java          # проверка токена, сессионный ключ, limbo-переходы
 ├── server/
 │   ├── AuthState.java           # состояние авторизации, таймеры, якоря
-│   └── AuthEnforcement.java     # слепота, заморозка, защита, напоминания
+│   ├── AuthEnforcement.java     # слепота, заморозка, защита, напоминания
+│   └── ServerChatReporter.java  # очередь и отправка чата в API
 └── client/
     ├── AuthCommands.java        # клиентские /log и /reg
     ├── PasswordArgument.java
@@ -441,7 +618,7 @@ src/main/java/ru/undermine/authmod/
 
 ## Проверено
 
-- Регистрация, вход и `validate-token` на `https://staging.undermine.click`.
+- Регистрация, вход и `validate-token` на тестовом API (адрес задаётся в конфиге).
 - Полный вход через лаунчер-токен и через сохранённую внутриигровую сессию.
 - Limbo без токена: слепота, напоминания, таймер и отключение по истечении.
 - `/reg` на существующем аккаунте → подсказка переключается на `/log`.

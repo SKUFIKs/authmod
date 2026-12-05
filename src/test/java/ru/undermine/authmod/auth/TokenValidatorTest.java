@@ -19,11 +19,12 @@ class TokenValidatorTest {
     @Test
     void parsesRejectedToken() {
         TokenValidator.Result result = TokenValidator.parse(401, """
-                {"valid":false,"message":"Invalid or expired token"}
+                {"valid":false,"message":"Invalid or expired token","request_id":"req-123"}
                 """);
 
         assertEquals(TokenValidator.Outcome.INVALID, result.outcome());
         assertEquals("Invalid or expired token", result.message());
+        assertEquals("req-123", result.requestId());
     }
 
     @Test

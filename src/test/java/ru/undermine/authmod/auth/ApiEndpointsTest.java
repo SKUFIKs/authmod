@@ -8,10 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ApiEndpointsTest {
     @Test
     void joinsBaseUrlAndPath() {
-        assertEquals("https://staging.undermine.click/api/v1.0/login",
-                ApiEndpoints.join("https://staging.undermine.click/", "/api/v1.0/login"));
-        assertEquals("https://staging.undermine.click/api/v1.0/login",
-                ApiEndpoints.join("https://staging.undermine.click", "api/v1.0/login"));
+        assertEquals("https://api.example.com/api/v1.0/login",
+                ApiEndpoints.join("https://api.example.com/", "/api/v1.0/login"));
+        assertEquals("https://api.example.com/api/v1.0/login",
+                ApiEndpoints.join("https://api.example.com", "api/v1.0/login"));
     }
 
     @Test

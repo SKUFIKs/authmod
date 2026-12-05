@@ -11,9 +11,10 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 
-import ru.undermine.authmod.AuthMod;
 import ru.undermine.authmod.auth.AuthApiClient;
+import ru.undermine.authmod.auth.AuthLog;
 import ru.undermine.authmod.auth.DeviceIdProvider;
+import ru.undermine.authmod.auth.MessageConfig;
 import ru.undermine.authmod.auth.SessionStore;
 import ru.undermine.authmod.net.ClientAuth;
 /**
@@ -28,36 +29,58 @@ public final class AuthCommands {
     private static final long COOLDOWN_MILLIS = 1500L;
     private static long lastAttempt;
 
+    private static String pendingChallengeId = "";
+    private static String pendingBotLink = "";
+    private static String pendingLogin = "";
+    private static boolean pendingRegistration;
+
     private AuthCommands() {
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("log")
-                .then(Commands.argument("password", StringArgumentType.greedyString())
+        for (String name : new String[] {"log", "login"}) {
+            dispatcher.register(Commands.literal(name)
+                    .then(Commands.argument("password", StringArgumentType.greedyString())
+                            .executes(context -> {
+                                login(StringArgumentType.getString(context, "password"));
+                                return 1;
+                            })));
+        }
+
+        for (String name : new String[] {"reg", "register"}) {
+            dispatcher.register(Commands.literal(name)
+                    .then(Commands.argument("password", PasswordArgument.password())
+                            .then(Commands.argument("confirmation", PasswordArgument.password())
+                                    .executes(context -> {
+                                        register(
+                                                PasswordArgument.getPassword(context, "password"),
+                                                PasswordArgument.getPassword(context, "confirmation"));
+                                        return 1;
+                                    }))));
+        }
+
+        dispatcher.register(Commands.literal("verify")
+                .then(Commands.argument("code", StringArgumentType.word())
                         .executes(context -> {
-                            login(StringArgumentType.getString(context, "password"));
+                            verify(StringArgumentType.getString(context, "code"));
                             return 1;
                         })));
 
-        dispatcher.register(Commands.literal("reg")
-                .then(Commands.argument("password", PasswordArgument.password())
-                        .then(Commands.argument("confirmation", PasswordArgument.password())
-                                .executes(context -> {
-                                    register(
-                                            PasswordArgument.getPassword(context, "password"),
-                                            PasswordArgument.getPassword(context, "confirmation"));
-                                    return 1;
-                                }))));
+        dispatcher.register(Commands.literal("resend")
+                .executes(context -> {
+                    resend();
+                    return 1;
+                }));
     }
 
     private static void login(String password) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null || minecraft.getConnection() == null) {
-            message(Component.translatable("authmod.auth.command.no_server"));
+            message(MessageConfig.client("noServer", "authmod.auth.command.no_server", MessageConfig.Kind.WARNING));
             return;
         }
         if (password == null || password.isBlank()) {
-            message(Component.translatable("authmod.auth.command.usage_log"));
+            message(MessageConfig.client("usageLog", "authmod.auth.command.usage_log", MessageConfig.Kind.WARNING));
             return;
         }
         if (!cooldown()) {
@@ -65,29 +88,36 @@ public final class AuthCommands {
         }
 
         String login = minecraft.player.getGameProfile().getName();
-        message(Component.translatable("authmod.auth.command.working"));
+        AuthLog.LOGGER.info("[auth] /log command: player={}", login);
+        message(MessageConfig.client("working", "authmod.auth.command.working", MessageConfig.Kind.INFO));
         AuthApiClient.loginAsync(login, password).whenComplete((response, error) ->
-                minecraft.execute(() -> onResult(login, response, error, false)));
+                minecraft.execute(() -> {
+                    if (response != null && response.requiresVerification()) {
+                        beginVerification(login, response, false);
+                    } else {
+                        onResult(login, response, error, false);
+                    }
+                }));
     }
 
     private static void register(String password, String confirmation) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null || minecraft.getConnection() == null) {
-            message(Component.translatable("authmod.auth.command.no_server"));
+            message(MessageConfig.client("noServer", "authmod.auth.command.no_server", MessageConfig.Kind.WARNING));
             return;
         }
         if (password == null || password.isBlank() || confirmation == null || confirmation.isBlank()) {
-            message(Component.translatable("authmod.auth.command.usage_reg"));
+            message(MessageConfig.client("usageReg", "authmod.auth.command.usage_reg", MessageConfig.Kind.WARNING));
             return;
         }
         if (!password.equals(confirmation)) {
-            message(Component.translatable("authmod.auth.command.password_mismatch"));
+            message(MessageConfig.client("passwordMismatch", "authmod.auth.command.password_mismatch", MessageConfig.Kind.ERROR));
             return;
         }
 
         int passwordBytes = password.getBytes(StandardCharsets.UTF_8).length;
         if (password.length() < 8 || passwordBytes > 72) {
-            message(Component.translatable("authmod.auth.command.password_policy"));
+            message(MessageConfig.client("passwordPolicy", "authmod.auth.command.password_policy", MessageConfig.Kind.ERROR));
             return;
         }
         if (!cooldown()) {
@@ -95,15 +125,111 @@ public final class AuthCommands {
         }
 
         String login = minecraft.player.getGameProfile().getName();
-        message(Component.translatable("authmod.auth.command.working"));
-        AuthApiClient.registerAsync(login, password, DeviceIdProvider.get()).whenComplete((response, error) ->
-                minecraft.execute(() -> onResult(login, response, error, true)));
+        DeviceIdProvider.Info device = DeviceIdProvider.info();
+        AuthLog.LOGGER.info("[auth] /reg command: player={}, device={} ({})",
+                login, AuthLog.mask(device.id()), device.source());
+        message(MessageConfig.client("working", "authmod.auth.command.working", MessageConfig.Kind.INFO));
+        AuthApiClient.registerAsync(login, password, device.id()).whenComplete((response, error) ->
+                minecraft.execute(() -> {
+                    if (response != null && response.requiresVerification()) {
+                        beginVerification(login, response, true);
+                    } else {
+                        onResult(login, response, error, true);
+                    }
+                }));
+    }
+
+    private static void beginVerification(String login, AuthApiClient.AuthResponse response, boolean registration) {
+        if (!response.hasChallenge()) {
+            message(MessageConfig.client("verifyNoLink", "authmod.auth.command.verify_no_link",
+                    MessageConfig.Kind.ERROR));
+            return;
+        }
+
+        pendingChallengeId = response.challengeId();
+        pendingBotLink = response.botLink();
+        pendingLogin = login;
+        pendingRegistration = registration;
+
+        message(MessageConfig.client("verifyRequired", "authmod.auth.command.verify_required",
+                MessageConfig.Kind.INFO, login));
+        message(MessageConfig.literal(pendingBotLink, MessageConfig.Kind.INFO));
+        message(MessageConfig.client("verifyUsage", "authmod.auth.command.verify_usage",
+                MessageConfig.Kind.INFO));
+    }
+
+    private static void verify(String code) {
+        if (pendingChallengeId == null || pendingChallengeId.isBlank()) {
+            message(MessageConfig.client("verifyNoPending", "authmod.auth.command.verify_no_pending",
+                    MessageConfig.Kind.WARNING));
+            return;
+        }
+        if (code == null || !code.matches("\\d{6}")) {
+            message(MessageConfig.client("verifyUsage", "authmod.auth.command.verify_usage",
+                    MessageConfig.Kind.WARNING));
+            return;
+        }
+        if (!cooldown()) {
+            return;
+        }
+
+        String login = pendingLogin;
+        boolean registration = pendingRegistration;
+        message(MessageConfig.client("working", "authmod.auth.command.working", MessageConfig.Kind.INFO));
+        AuthApiClient.confirmTelegramAsync(pendingChallengeId, code).whenComplete((response, error) ->
+                Minecraft.getInstance().execute(() -> {
+                    if (error != null || response == null || !response.success()) {
+                        message(AuthMessages.error(response));
+                        return;
+                    }
+
+                    clearPendingVerification();
+                    onResult(login, response, error, registration);
+                }));
+    }
+
+    private static void resend() {
+        if (pendingChallengeId == null || pendingChallengeId.isBlank()) {
+            message(MessageConfig.client("verifyNoPending", "authmod.auth.command.verify_no_pending",
+                    MessageConfig.Kind.WARNING));
+            return;
+        }
+        if (!cooldown()) {
+            return;
+        }
+
+        message(MessageConfig.client("working", "authmod.auth.command.working", MessageConfig.Kind.INFO));
+        AuthApiClient.resendTelegramAsync(pendingChallengeId).whenComplete((response, error) ->
+                Minecraft.getInstance().execute(() -> {
+                    if (error != null || response == null || !response.success()) {
+                        message(AuthMessages.error(response));
+                        return;
+                    }
+
+                    if (response.challengeId() != null && !response.challengeId().isBlank()) {
+                        pendingChallengeId = response.challengeId();
+                    }
+                    if (response.botLink() != null && !response.botLink().isBlank()) {
+                        pendingBotLink = response.botLink();
+                    }
+
+                    message(MessageConfig.client("verifyResent", "authmod.auth.command.verify_resent",
+                            MessageConfig.Kind.SUCCESS));
+                    message(MessageConfig.literal(pendingBotLink, MessageConfig.Kind.INFO));
+                }));
+    }
+
+    private static void clearPendingVerification() {
+        pendingChallengeId = "";
+        pendingBotLink = "";
+        pendingLogin = "";
+        pendingRegistration = false;
     }
 
     private static boolean cooldown() {
         long now = System.currentTimeMillis();
         if (now - lastAttempt < COOLDOWN_MILLIS) {
-            message(Component.translatable("authmod.auth.command.too_fast"));
+            message(MessageConfig.client("tooFast", "authmod.auth.command.too_fast", MessageConfig.Kind.WARNING));
             return false;
         }
         lastAttempt = now;
@@ -112,41 +238,30 @@ public final class AuthCommands {
 
     private static void onResult(String attemptedLogin, AuthApiClient.AuthResponse response, Throwable error, boolean registration) {
         if (error != null) {
-            AuthMod.LOGGER.warn("In-game authentication request failed", error);
-            message(Component.translatable("authmod.auth.command.failed",
+            AuthLog.LOGGER.error("[auth] In-game auth request failed: player=" + attemptedLogin
+                    + ", operation=" + (registration ? "register" : "login"), error);
+            message(MessageConfig.client("failed", "authmod.auth.command.failed", MessageConfig.Kind.ERROR,
                     error.getMessage() == null ? error.toString() : error.getMessage()));
             return;
         }
 
         if (response == null || !response.success()) {
-            String reason = response == null || response.message() == null || response.message().isBlank()
-                    ? "unknown error"
-                    : response.message();
-
-            if (!registration && response != null && response.status() == 401) {
-                message(Component.translatable("authmod.auth.command.login_failed_hint", reason));
-                return;
-            }
-
             if (registration && response != null
                     && (response.status() == 409 || "USERNAME_TAKEN".equalsIgnoreCase(response.errorCode()))) {
                 // The API only reveals this through a registration conflict; remember it so
                 // the limbo reminder switches from /reg to /log.
                 AccountHints.remember(attemptedLogin);
                 ClientAuth.sendAccountHint(true);
-                message(Component.translatable("authmod.auth.command.register_exists"));
-                return;
             }
-
-            message(Component.translatable("authmod.auth.command.failed", reason));
+            message(AuthMessages.error(response));
             return;
         }
 
         try {
             SessionStore.save(response.token(), response.login(), response.userId());
         } catch (IOException e) {
-            AuthMod.LOGGER.warn("Could not save the session", e);
-            message(Component.translatable("authmod.auth.command.save_failed", String.valueOf(e.getMessage())));
+            AuthLog.LOGGER.error("[auth] Could not save the session: player=" + attemptedLogin, e);
+            message(MessageConfig.client("saveFailed", "authmod.auth.command.save_failed", MessageConfig.Kind.ERROR));
             return;
         }
 
@@ -155,11 +270,17 @@ public final class AuthCommands {
                 : response.login();
         AccountHints.remember(name);
 
-        if (ClientAuth.sendSessionToken(response.token())) {
-            message(Component.translatable(
-                    registration ? "authmod.auth.command.registered" : "authmod.auth.command.waiting", name));
+        boolean sent = ClientAuth.sendSessionToken(response.token());
+        AuthLog.LOGGER.info("[auth] Auth completed: player={}, account={}, userId={}, sentToServer={}",
+                attemptedLogin, name, response.userId(), sent);
+
+        if (sent) {
+            message(MessageConfig.client(
+                    registration ? "registered" : "waiting",
+                    registration ? "authmod.auth.command.registered" : "authmod.auth.command.waiting",
+                    MessageConfig.Kind.SUCCESS, name));
         } else {
-            message(Component.translatable("authmod.auth.command.saved_reconnect", name));
+            message(MessageConfig.client("savedReconnect", "authmod.auth.command.saved_reconnect", MessageConfig.Kind.SUCCESS, name));
         }
     }
 

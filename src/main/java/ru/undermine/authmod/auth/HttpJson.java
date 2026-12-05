@@ -19,6 +19,9 @@ import com.google.gson.JsonParser;
 /**
  * Small shared JSON-over-HTTP helper. All methods are non-blocking: the request
  * runs on a daemon executor and the caller gets a {@link CompletableFuture}.
+ *
+ * <p>Bodies are never written to the log because login/registration bodies contain
+ * plaintext passwords. Only method, URL, status, duration and request ids are logged.
  */
 public final class HttpJson {
     private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(2, running -> {
@@ -32,28 +35,50 @@ public final class HttpJson {
     private HttpJson() {
     }
 
-    public record Response(int status, String body) {
+    public record Response(int status, String body, long durationMillis, String retryAfter) {
+        public Response(int status, String body) {
+            this(status, body, 0L, "");
+        }
+
         public boolean ok() {
             return status >= 200 && status < 300;
         }
     }
 
     public static CompletableFuture<Response> postAsync(String url, @Nullable String bearerToken, @Nullable String jsonBody, int timeoutSeconds) {
+        return postAsync(url, bearerToken, jsonBody, timeoutSeconds, null);
+    }
+
+    public static CompletableFuture<Response> postAsync(String url, @Nullable String bearerToken, @Nullable String jsonBody,
+                                                        int timeoutSeconds, @Nullable String internalToken) {
         HttpRequest request;
         try {
-            request = buildRequest(url, bearerToken, jsonBody, timeoutSeconds);
+            request = buildRequest(url, bearerToken, jsonBody, timeoutSeconds, internalToken);
         } catch (RuntimeException e) {
+            AuthLog.LOGGER.warn("[auth] Invalid HTTP request: url={}, error={}", url, e.toString());
             return CompletableFuture.completedFuture(new Response(0, e.getMessage() == null ? "bad request" : e.getMessage()));
         }
+
+        AuthLog.LOGGER.debug("[auth] HTTP POST {} (bearer={}, internalToken={}, bodyBytes={}, timeout={}s)",
+                url,
+                bearerToken != null,
+                internalToken != null,
+                jsonBody == null ? 0 : jsonBody.length(),
+                Math.max(1, timeoutSeconds));
+
         return CompletableFuture.supplyAsync(() -> send(request), EXECUTOR);
     }
 
-    private static HttpRequest buildRequest(String url, @Nullable String bearerToken, @Nullable String jsonBody, int timeoutSeconds) {
+    private static HttpRequest buildRequest(String url, @Nullable String bearerToken, @Nullable String jsonBody,
+                                            int timeoutSeconds, @Nullable String internalToken) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(Math.max(1, timeoutSeconds)))
                 .header("Accept", "application/json");
         if (bearerToken != null) {
             builder.header("Authorization", "Bearer " + bearerToken);
+        }
+        if (internalToken != null) {
+            builder.header("X-Internal-Token", internalToken);
         }
         if (jsonBody == null) {
             builder.POST(HttpRequest.BodyPublishers.noBody());
@@ -65,15 +90,22 @@ public final class HttpJson {
     }
 
     private static Response send(HttpRequest request) {
+        long start = System.nanoTime();
         try {
             HttpResponse<String> response = client()
                     .send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            return new Response(response.statusCode(), response.body());
+            long durationMs = (System.nanoTime() - start) / 1_000_000L;
+            String retryAfter = response.headers().firstValue("Retry-After").orElse("");
+            AuthLog.LOGGER.debug("[auth] HTTP POST {} -> {} in {} ms (retryAfter={})",
+                    request.uri(), response.statusCode(), durationMs, retryAfter);
+            return new Response(response.statusCode(), response.body(), durationMs, retryAfter);
         } catch (IOException e) {
-            return new Response(0, e.getClass().getSimpleName() + ": " + e.getMessage());
+            long durationMs = (System.nanoTime() - start) / 1_000_000L;
+            AuthLog.LOGGER.debug("[auth] HTTP POST {} failed after {} ms: {}", request.uri(), durationMs, e.toString());
+            return new Response(0, e.getClass().getSimpleName() + ": " + e.getMessage(), durationMs, "");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Response(0, "interrupted");
+            return new Response(0, "interrupted", (System.nanoTime() - start) / 1_000_000L, "");
         }
     }
 

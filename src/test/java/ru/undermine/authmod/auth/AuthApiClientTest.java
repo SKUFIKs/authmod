@@ -32,12 +32,13 @@ class AuthApiClientTest {
     @Test
     void parsesRegistrationErrors() {
         AuthApiClient.AuthResponse taken = AuthApiClient.parseLoginResponse(409, """
-                {"status":409,"error":"USERNAME_TAKEN","message":"User with this username already exists!"}
+                {"status":409,"error":"USERNAME_TAKEN","message":"User with this username already exists!","request_id":"req-1"}
                 """);
 
         assertFalse(taken.success());
         assertEquals("USERNAME_TAKEN", taken.errorCode());
         assertEquals("User with this username already exists!", taken.message());
+        assertEquals("req-1", taken.requestId());
 
         AuthApiClient.AuthResponse limited = AuthApiClient.parseLoginResponse(429, """
                 {"status":429,"error":"DEVICE_LIMIT","message":"Account limit exceeded for this device (2)."}
@@ -45,6 +46,56 @@ class AuthApiClientTest {
 
         assertFalse(limited.success());
         assertEquals("DEVICE_LIMIT", limited.errorCode());
+    }
+
+    @Test
+    void parsesTelegramVerificationChallengeOnLogin() {
+        AuthApiClient.AuthResponse response = AuthApiClient.parseLoginResponse(403, """
+                {"status":403,"error":"TELEGRAM_NOT_VERIFIED","message":"Account requires Telegram verification.","challengeId":"11111111-1111-1111-1111-111111111111","botLink":"https://t.me/staging_undermine_bot?start=link_abc","expiresAt":"2026-12-05T12:00:00Z"}
+                """);
+
+        assertFalse(response.success());
+        assertTrue(response.requiresVerification());
+        assertEquals("TELEGRAM_NOT_VERIFIED", response.errorCode());
+        assertEquals("11111111-1111-1111-1111-111111111111", response.challengeId());
+        assertEquals("https://t.me/staging_undermine_bot?start=link_abc", response.botLink());
+    }
+
+    @Test
+    void parsesRegistrationChallenge() {
+        AuthApiClient.AuthResponse response = AuthApiClient.parseRegistrationResponse(200, """
+                {"success":true,"message":"Registration created. Confirm your account via Telegram.","userId":3,"login":"authtest","requiresVerification":true,"challengeId":"11111111-1111-1111-1111-111111111111","botLink":"https://t.me/staging_undermine_bot?start=link_abc","expiresAt":"2026-12-05T12:00:00Z"}
+                """);
+
+        assertTrue(response.success());
+        assertTrue(response.requiresVerification());
+        assertTrue(response.hasChallenge());
+        assertEquals(3L, response.userId());
+        assertEquals("authtest", response.login());
+        assertEquals("https://t.me/staging_undermine_bot?start=link_abc", response.botLink());
+    }
+
+    @Test
+    void parsesResendChallenge() {
+        AuthApiClient.AuthResponse response = AuthApiClient.parseChallengeResponse(200, """
+                {"challengeId":"22222222-2222-2222-2222-222222222222","botLink":"https://t.me/staging_undermine_bot?start=link_new","expiresAt":"2026-12-05T12:10:00Z"}
+                """);
+
+        assertTrue(response.success());
+        assertTrue(response.requiresVerification());
+        assertEquals("22222222-2222-2222-2222-222222222222", response.challengeId());
+        assertEquals("https://t.me/staging_undermine_bot?start=link_new", response.botLink());
+    }
+
+    @Test
+    void parsesInvalidCodeAttempts() {
+        AuthApiClient.AuthResponse response = AuthApiClient.parseLoginResponse(400, """
+                {"status":400,"error":"INVALID_CODE","message":"Invalid verification code.","remainingAttempts":4}
+                """);
+
+        assertFalse(response.success());
+        assertEquals("INVALID_CODE", response.errorCode());
+        assertEquals(4, response.remainingAttempts());
     }
 
     @Test

@@ -9,7 +9,9 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 import ru.undermine.authmod.AuthMod;
+import ru.undermine.authmod.auth.AuthLog;
 import ru.undermine.authmod.auth.AuthServerConfig;
+import ru.undermine.authmod.auth.MessageConfig;
 import ru.undermine.authmod.server.ChatChannelService;
 
 /**
@@ -62,8 +64,9 @@ public final class AuthNetwork {
         }
 
         if (!AuthServerConfig.ALLOW_CLIENTS_WITHOUT_MOD.get()) {
-            AuthMod.LOGGER.warn("Rejecting a client that does not have the UnderMine Auth mod installed");
-            listener.getConnection().disconnect(Component.translatable("message.authmod.server_client_missing_mod"));
+            AuthLog.LOGGER.warn("[auth] Rejecting a client that does not have the UnderMine Auth mod installed");
+            listener.getConnection().disconnect(MessageConfig.server("clientMissingMod",
+                    "message.authmod.server_client_missing_mod", MessageConfig.Kind.ERROR));
         }
     }
 

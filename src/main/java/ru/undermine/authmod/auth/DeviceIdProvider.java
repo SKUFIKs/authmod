@@ -1,86 +1,79 @@
 package ru.undermine.authmod.auth;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
-import java.util.UUID;
 import java.util.regex.Pattern;
+import javax.annotation.Nullable;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-
-import net.neoforged.fml.loading.FMLPaths;
+import ru.undermine.authmod.auth.AuthLog;
 
 /**
- * Stable identifier sent as {@code deviceID} when registering from inside the game.
- * The API requires 16–128 characters from {@code [A-Za-z0-9._:-]}; a SHA-256 hex
- * digest of a random id persisted in {@code config/authmod-device.json} is used.
+ * Stable id sent as {@code deviceID} when registering from the game.
+ *
+ * <p>Precedence:
+ * <ol>
+ *   <li>{@code UNDERMINE_DEVICE_ID} (passed by the launcher);</li>
+ *   <li>OS machine id hashed with SHA-256 (the same algorithm and value as the launcher);</li>
+ *   <li>a random id stored in {@code <AppData>/UnderMine/device-id} (also shared with the
+ *       launcher), hashed the same way.</li>
+ * </ol>
+ *
+ * <p>This is machine-wide: creating a new Prism/Minecraft instance no longer produces a
+ * new device id, so the API's per-device account limit cannot be bypassed by copying
+ * instances.
  */
 public final class DeviceIdProvider {
     /** The launcher can pass its own hashed device id through this variable. */
     public static final String ENV_DEVICE_ID = "UNDERMINE_DEVICE_ID";
 
     private static final Pattern VALID = Pattern.compile("^[A-Za-z0-9._:-]{16,128}$");
-    private static final String FILE_NAME = "authmod-device.json";
-    private static String cached;
+    private static volatile Info cached;
 
     private DeviceIdProvider() {
     }
 
-    public static synchronized String get() {
-        if (cached != null) {
-            return cached;
+    public record Info(String id, String source) {
+    }
+
+    public static synchronized Info info() {
+        Info current = cached;
+        if (current != null) {
+            return current;
         }
 
         String fromLauncher = System.getenv(ENV_DEVICE_ID);
-        if (fromLauncher != null && VALID.matcher(fromLauncher.trim()).matches()) {
-            cached = fromLauncher.trim();
-            return cached;
+        if (fromLauncher != null && !fromLauncher.isBlank()) {
+            String value = fromLauncher.trim();
+            if (VALID.matcher(value).matches()) {
+                current = new Info(value, "launcher env " + ENV_DEVICE_ID);
+                cached = current;
+                AuthLog.LOGGER.info("[auth] Device ID: {} (source: {})", GlobalStorage.mask(current.id()), current.source());
+                return current;
+            }
+            AuthLog.LOGGER.warn("[auth] Ignoring invalid {}: expected 16–128 chars [A-Za-z0-9._:-], got {} chars",
+                    ENV_DEVICE_ID, value.length());
         }
 
-        String id = loadOrCreateId();
-        cached = sha256Hex(id);
-        return cached;
+        String machineId = GlobalStorage.machineId();
+        if (machineId != null && !machineId.isBlank()) {
+            current = new Info(GlobalStorage.sha256Hex(machineId), "OS machine id");
+        } else {
+            String raw = GlobalStorage.storedDeviceRawId();
+            current = new Info(GlobalStorage.sha256Hex(raw), "stored device file " + GlobalStorage.file("device-id"));
+        }
+
+        cached = current;
+        AuthLog.LOGGER.info("[auth] Device ID: {} (source: {})", GlobalStorage.mask(current.id()), current.source());
+        return current;
     }
 
-    private static String loadOrCreateId() {
-        Path path = FMLPaths.CONFIGDIR.get().resolve(FILE_NAME);
-        try {
-            if (Files.isRegularFile(path)) {
-                JsonObject json = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
-                if (json.has("id") && json.get("id").isJsonPrimitive()) {
-                    String id = json.get("id").getAsString();
-                    if (!id.isBlank()) {
-                        return id;
-                    }
-                }
-            }
-
-            String id = UUID.randomUUID().toString();
-            JsonObject json = new JsonObject();
-            json.addProperty("id", id);
-            Path parent = path.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Files.writeString(path, json.toString(), StandardCharsets.UTF_8);
-            return id;
-        } catch (IOException | RuntimeException e) {
-            // Last resort: a per-process id. Registration still works, it just is not stable.
-            return UUID.randomUUID().toString();
-        }
+    public static String get() {
+        return info().id();
     }
 
-    private static String sha256Hex(String value) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            return value;
-        }
+    public static boolean isValid(@Nullable String value) {
+        return value != null && VALID.matcher(value.trim()).matches();
+    }
+
+    public static String describe(@Nullable String deviceId) {
+        return GlobalStorage.mask(deviceId);
     }
 }

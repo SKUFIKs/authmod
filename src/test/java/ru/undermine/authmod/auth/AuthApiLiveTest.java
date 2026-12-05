@@ -6,16 +6,20 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Optional integration check against the real API. Disabled unless the environment
- * provides credentials:
+ * Optional integration check against a real API. Disabled unless the environment
+ * provides credentials and the API URL:
  *
  * <pre>
- * AUTHMOD_LIVE_LOGIN=authtest AUTHMOD_LIVE_PASSWORD=secret ./gradlew test --tests '*Live*'
+ * AUTHMOD_LIVE_API=https://api.example.com \
+ * AUTHMOD_LIVE_LOGIN=user \
+ * AUTHMOD_LIVE_PASSWORD=secret \
+ * ./gradlew test --tests '*Live*'
  * </pre>
  */
 @EnabledIfEnvironmentVariable(named = "AUTHMOD_LIVE_LOGIN", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "AUTHMOD_LIVE_API", matches = "https?://.+")
 class AuthApiLiveTest {
-    private static final String BASE_URL = System.getenv().getOrDefault("AUTHMOD_LIVE_API", "https://staging.undermine.click");
+    private static final String BASE_URL = System.getenv("AUTHMOD_LIVE_API");
 
     @Test
     void logsInAndValidatesTheToken() {

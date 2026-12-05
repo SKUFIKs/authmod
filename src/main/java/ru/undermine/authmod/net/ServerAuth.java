@@ -20,9 +20,11 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-import ru.undermine.authmod.AuthMod;
+import ru.undermine.authmod.auth.ApiEndpoints;
+import ru.undermine.authmod.auth.AuthLog;
 import ru.undermine.authmod.auth.AuthServerConfig;
 import ru.undermine.authmod.auth.JwtDecoder;
+import ru.undermine.authmod.auth.MessageConfig;
 import ru.undermine.authmod.auth.TokenInfo;
 import ru.undermine.authmod.auth.TokenValidator;
 import ru.undermine.authmod.server.AuthEnforcement;
@@ -87,14 +89,14 @@ public final class ServerAuth {
         }
 
         if (handshake == null) {
-            AuthMod.LOGGER.warn("Rejecting a client: no pending auth handshake for this connection");
-            disconnect(context, Component.translatable("message.authmod.server_handshake_failed"));
+            AuthLog.LOGGER.warn("Rejecting a client: no pending auth handshake for this connection");
+            disconnect(context, MessageConfig.server("handshakeFailed", "message.authmod.server_handshake_failed", MessageConfig.Kind.ERROR));
             return;
         }
 
         if (payload.version() != AuthCrypto.PROTOCOL_VERSION) {
-            AuthMod.LOGGER.warn("Rejecting a client: unsupported auth payload version {}", payload.version());
-            disconnect(context, Component.translatable("message.authmod.server_handshake_failed"));
+            AuthLog.LOGGER.warn("Rejecting a client: unsupported auth payload version {}", payload.version());
+            disconnect(context, MessageConfig.server("handshakeFailed", "message.authmod.server_handshake_failed", MessageConfig.Kind.ERROR));
             return;
         }
 
@@ -102,8 +104,8 @@ public final class ServerAuth {
                 handshake, payload.clientPublicKey(), payload.iv(), payload.ciphertext());
         if (decrypted == null) {
             // Without the session key the player could not authenticate later either.
-            AuthMod.LOGGER.warn("Rejecting a client: the encrypted token could not be decrypted");
-            disconnect(context, Component.translatable("message.authmod.server_handshake_failed"));
+            AuthLog.LOGGER.warn("Rejecting a client: the encrypted token could not be decrypted");
+            disconnect(context, MessageConfig.server("handshakeFailed", "message.authmod.server_handshake_failed", MessageConfig.Kind.ERROR));
             return;
         }
 
@@ -117,8 +119,17 @@ public final class ServerAuth {
             AuthState.setAccountHint(playerId, payload.knownAccount());
         }
 
+        AuthLog.LOGGER.info("[auth] Handshake: player={}, uuid={}, version={}, tokenPresent={}, knownAccount={}",
+                profile == null ? "unknown" : profile.getName(),
+                playerId,
+                payload.version(),
+                !token.isEmpty(),
+                payload.knownAccount());
+        AuthLog.LOGGER.debug("[auth] Handshake encrypted session key established: player={}", profile == null ? "unknown" : profile.getName());
+
         if (token.isEmpty()) {
-            rejectLogin(context, playerId, Component.translatable("message.authmod.server_no_token"));
+            AuthLog.LOGGER.warn("[auth] Handshake without token: player={}", profile == null ? "unknown" : profile.getName());
+            rejectLogin(context, playerId, MessageConfig.server("authRequired", "message.authmod.server_no_token", MessageConfig.Kind.ERROR));
             return;
         }
 
@@ -126,33 +137,42 @@ public final class ServerAuth {
         try {
             info = JwtDecoder.decode(token, "encrypted handshake");
         } catch (IllegalArgumentException e) {
-            AuthMod.LOGGER.warn("Token is malformed: {}", e.getMessage());
-            rejectLogin(context, playerId, Component.translatable("message.authmod.server_token_malformed"));
+            AuthLog.LOGGER.warn("[auth] Handshake token is malformed: player={}, error={}",
+                    profile == null ? "unknown" : profile.getName(), e.getMessage());
+            rejectLogin(context, playerId, MessageConfig.server("tokenMalformed", "message.authmod.server_token_malformed", MessageConfig.Kind.ERROR));
             return;
         }
 
+        AuthLog.LOGGER.info("[auth] Handshake token claims: player={}, {}", profile == null ? "unknown" : profile.getName(),
+                AuthLog.tokenSummary(info));
+
         long now = Instant.now().getEpochSecond();
         if (info.isExpired(now)) {
-            AuthMod.LOGGER.warn("Token of {} expired at {}", info.name(), info.formattedExpiry());
-            rejectLogin(context, playerId, Component.translatable("message.authmod.server_token_expired", info.formattedExpiry()));
+            AuthLog.LOGGER.warn("[auth] Handshake token expired: player={}, expires={}",
+                    profile == null ? "unknown" : profile.getName(), info.formattedExpiry());
+            rejectLogin(context, playerId, MessageConfig.server("tokenExpired", "message.authmod.server_token_expired",
+                    MessageConfig.Kind.WARNING, info.formattedExpiry()));
             return;
         }
 
         if (AuthServerConfig.BIND_TOKEN_TO_PLAYER.get()
                 && profile != null && info.name() != null
                 && !profile.getName().equalsIgnoreCase(info.name())) {
-            AuthMod.LOGGER.warn("Token of {} used by player {}: account mismatch", info.name(), profile.getName());
+            AuthLog.LOGGER.warn("[auth] Handshake account mismatch: player={}, tokenAccount={}",
+                    profile.getName(), info.name());
             rejectLogin(context, playerId,
-                    Component.translatable("message.authmod.server_token_mismatch", info.name(), profile.getName()));
+                    MessageConfig.server("tokenMismatch", "message.authmod.server_token_mismatch", MessageConfig.Kind.ERROR));
             return;
         }
 
         if (isTokenCached(token, now)) {
+            AuthLog.LOGGER.info("[auth] Handshake token accepted from cache: player={}", profile == null ? "unknown" : profile.getName());
             acceptLogin(context, playerId, token, info);
             return;
         }
 
         if (!AuthServerConfig.VALIDATE_WITH_API.get()) {
+            AuthLog.LOGGER.info("[auth] Handshake token accepted without API validation: player={}", profile == null ? "unknown" : profile.getName());
             acceptLogin(context, playerId, token, info);
             return;
         }
@@ -160,12 +180,13 @@ public final class ServerAuth {
         String baseUrl = AuthServerConfig.API_BASE_URL.get().trim();
         String endpoint = AuthServerConfig.VALIDATE_ENDPOINT.get().trim();
         int timeoutSeconds = AuthServerConfig.HTTP_TIMEOUT_SECONDS.get();
+        AuthLog.LOGGER.debug("[auth] Handshake token validation: endpoint={}", ApiEndpoints.join(baseUrl, endpoint));
 
         TokenValidator.validateAsync(baseUrl, endpoint, timeoutSeconds, token).whenComplete((result, error) -> {
             if (error != null) {
-                AuthMod.LOGGER.error("Token validation failed unexpectedly", error);
+                AuthLog.LOGGER.error("[auth] Token validation failed unexpectedly", error);
                 context.enqueueWork(() -> onLoginValidation(context, playerId, token, info,
-                        new TokenValidator.Result(TokenValidator.Outcome.ERROR, String.valueOf(error), "")));
+                        new TokenValidator.Result(TokenValidator.Outcome.ERROR, String.valueOf(error), "", "")));
                 return;
             }
             context.enqueueWork(() -> onLoginValidation(context, playerId, token, info, result));
@@ -177,16 +198,19 @@ public final class ServerAuth {
         switch (result.outcome()) {
             case VALID -> acceptLogin(context, playerId, token, info);
             case INVALID -> {
-                AuthMod.LOGGER.warn("Rejected token for {}: {} ({})", info.name(), detail(result), result.errorCode());
-                rejectLogin(context, playerId, Component.translatable("message.authmod.server_token_invalid", detail(result)));
+                AuthLog.LOGGER.warn("[auth] Handshake token rejected: player={}, code={}, message={}, requestId={}",
+                        info.name(), result.errorCode(), AuthLog.brief(result.message(), 200),
+                        AuthLog.requestId(result.requestId()));
+                rejectLogin(context, playerId, MessageConfig.server("tokenInvalid", "message.authmod.server_token_invalid", MessageConfig.Kind.ERROR));
             }
             case ERROR -> {
-                AuthMod.LOGGER.warn("Could not validate the token for {}: {}", info.name(), result.message());
+                AuthLog.LOGGER.warn("[auth] Handshake token validation error: player={}, message={}, requestId={}",
+                        info.name(), AuthLog.brief(result.message(), 200), AuthLog.requestId(result.requestId()));
                 if (AuthServerConfig.DISCONNECT_ON_VALIDATION_ERROR.get()) {
-                    disconnect(context, Component.translatable("message.authmod.server_validation_unavailable", result.message()));
+                    disconnect(context, MessageConfig.server("validationUnavailable", "message.authmod.server_validation_unavailable", MessageConfig.Kind.WARNING));
                 } else {
                     rejectLogin(context, playerId,
-                            Component.translatable("message.authmod.server_validation_unavailable", result.message()));
+                            MessageConfig.server("validationUnavailable", "message.authmod.server_validation_unavailable", MessageConfig.Kind.WARNING));
                 }
             }
         }
@@ -197,7 +221,7 @@ public final class ServerAuth {
             AuthState.markAuthenticated(playerId);
         }
         cacheToken(token, info);
-        AuthMod.LOGGER.info("Accepted token for {} ({})", info.name(), info.role());
+        AuthLog.LOGGER.info("[auth] Authenticated (handshake): player={}, {}", info.name(), AuthLog.tokenSummary(info));
         finish(context);
     }
 
@@ -206,8 +230,13 @@ public final class ServerAuth {
             AuthState.markUnauthenticated(playerId, reason);
         }
 
+        AuthLog.LOGGER.warn("[auth] Login rejected: player={}, reason={}, limbo={}",
+                playerId == null ? "unknown" : playerId,
+                reason.getString(),
+                AuthServerConfig.ALLOW_UNAUTHENTICATED_JOIN.get());
+
         if (AuthServerConfig.ALLOW_UNAUTHENTICATED_JOIN.get()) {
-            AuthMod.LOGGER.info("Unauthenticated player{} joins in limbo", playerId == null ? "" : " " + playerId);
+            AuthLog.LOGGER.info("[auth] Player enters limbo: uuid={}", playerId);
             finish(context);
         } else {
             disconnect(context, reason);
@@ -223,34 +252,42 @@ public final class ServerAuth {
 
         UUID playerId = player.getUUID();
         if (AuthState.isAuthenticated(playerId)) {
-            player.sendSystemMessage(Component.translatable("authmod.auth.already_authenticated"));
+            AuthLog.LOGGER.info("[auth] /log ignored, already authenticated: player={}", player.getGameProfile().getName());
+            player.sendSystemMessage(MessageConfig.server("alreadyAuthenticated", "authmod.auth.already_authenticated", MessageConfig.Kind.INFO));
             return;
         }
 
+        AuthLog.LOGGER.info("[auth] /log attempt: player={}", player.getGameProfile().getName());
+
         if (!AuthState.attemptDue(playerId, AuthServerConfig.AUTH_ATTEMPT_COOLDOWN_SECONDS.get())) {
-            player.sendSystemMessage(Component.translatable("authmod.auth.too_fast"));
+            AuthLog.LOGGER.warn("[auth] /log throttled: player={}", player.getGameProfile().getName());
+            player.sendSystemMessage(MessageConfig.server("tooFast", "authmod.auth.too_fast", MessageConfig.Kind.WARNING));
             return;
         }
 
         if (payload.version() != AuthCrypto.PROTOCOL_VERSION) {
-            player.sendSystemMessage(Component.translatable("authmod.auth.login_failed", "protocol mismatch"));
+            AuthLog.LOGGER.warn("[auth] /log failed: player={}, protocol={}", player.getGameProfile().getName(), payload.version());
+            player.sendSystemMessage(MessageConfig.server("loginFailed", "authmod.auth.login_failed", MessageConfig.Kind.ERROR, "protocol mismatch"));
             return;
         }
 
         SecretKey key = SESSION_KEYS.get(context.connection());
         if (key == null) {
-            player.sendSystemMessage(Component.translatable("authmod.auth.session_lost"));
+            AuthLog.LOGGER.warn("[auth] /log failed: player={}, secure session missing", player.getGameProfile().getName());
+            player.sendSystemMessage(MessageConfig.server("sessionLost", "authmod.auth.session_lost", MessageConfig.Kind.ERROR));
             return;
         }
 
         String decrypted = AuthCrypto.decryptWithKey(key, payload.iv(), payload.ciphertext());
         if (decrypted == null) {
-            player.sendSystemMessage(Component.translatable("authmod.auth.login_failed", "decryption failed"));
+            AuthLog.LOGGER.warn("[auth] /log failed: player={}, token decryption failed", player.getGameProfile().getName());
+            player.sendSystemMessage(MessageConfig.server("loginFailed", "authmod.auth.login_failed", MessageConfig.Kind.ERROR, "decryption failed"));
             return;
         }
         final String token = decrypted.trim();
         if (token.isEmpty()) {
-            player.sendSystemMessage(Component.translatable("authmod.auth.login_failed", "empty token"));
+            AuthLog.LOGGER.warn("[auth] /log failed: player={}, empty token", player.getGameProfile().getName());
+            player.sendSystemMessage(MessageConfig.server("loginFailed", "authmod.auth.login_failed", MessageConfig.Kind.ERROR, "empty token"));
             return;
         }
 
@@ -258,29 +295,36 @@ public final class ServerAuth {
         try {
             info = JwtDecoder.decode(token, "session channel");
         } catch (IllegalArgumentException e) {
-            player.sendSystemMessage(Component.translatable("authmod.auth.login_failed", "malformed token"));
+            AuthLog.LOGGER.warn("[auth] /log failed: player={}, malformed token: {}", player.getGameProfile().getName(), e.getMessage());
+            player.sendSystemMessage(MessageConfig.server("loginFailed", "authmod.auth.login_failed", MessageConfig.Kind.ERROR, "malformed token"));
             return;
         }
 
+        AuthLog.LOGGER.info("[auth] /log token claims: player={}, {}", player.getGameProfile().getName(), AuthLog.tokenSummary(info));
+
         if (info.isExpired(Instant.now().getEpochSecond())) {
-            player.sendSystemMessage(Component.translatable("authmod.auth.login_failed", "expired token"));
+            AuthLog.LOGGER.warn("[auth] /log failed: player={}, token expired at {}", player.getGameProfile().getName(), info.formattedExpiry());
+            player.sendSystemMessage(MessageConfig.server("loginFailed", "authmod.auth.login_failed", MessageConfig.Kind.ERROR, "expired token"));
             return;
         }
 
         if (AuthServerConfig.BIND_TOKEN_TO_PLAYER.get()
                 && info.name() != null
                 && !player.getGameProfile().getName().equalsIgnoreCase(info.name())) {
-            player.sendSystemMessage(Component.translatable("message.authmod.server_token_mismatch",
-                    info.name(), player.getGameProfile().getName()));
+            AuthLog.LOGGER.warn("[auth] /log account mismatch: player={}, tokenAccount={}",
+                    player.getGameProfile().getName(), info.name());
+            player.sendSystemMessage(MessageConfig.server("tokenMismatch", "message.authmod.server_token_mismatch", MessageConfig.Kind.ERROR));
             return;
         }
 
         if (isTokenCached(token, Instant.now().getEpochSecond())) {
+            AuthLog.LOGGER.info("[auth] /log token accepted from cache: player={}", player.getGameProfile().getName());
             acceptSession(player, token, info);
             return;
         }
 
         if (!AuthServerConfig.VALIDATE_WITH_API.get()) {
+            AuthLog.LOGGER.info("[auth] /log token accepted without API validation: player={}", player.getGameProfile().getName());
             acceptSession(player, token, info);
             return;
         }
@@ -288,11 +332,14 @@ public final class ServerAuth {
         String baseUrl = AuthServerConfig.API_BASE_URL.get().trim();
         String endpoint = AuthServerConfig.VALIDATE_ENDPOINT.get().trim();
         int timeoutSeconds = AuthServerConfig.HTTP_TIMEOUT_SECONDS.get();
+        AuthLog.LOGGER.debug("[auth] /log token validation: player={}, endpoint={}",
+                player.getGameProfile().getName(), ApiEndpoints.join(baseUrl, endpoint));
 
         TokenValidator.validateAsync(baseUrl, endpoint, timeoutSeconds, token).whenComplete((result, error) -> {
             if (error != null) {
+                AuthLog.LOGGER.error("[auth] /log token validation failed unexpectedly", error);
                 context.enqueueWork(() -> player.sendSystemMessage(
-                        Component.translatable("authmod.auth.login_failed", String.valueOf(error))));
+                        MessageConfig.server("loginFailed", "authmod.auth.login_failed", MessageConfig.Kind.ERROR, String.valueOf(error))));
                 return;
             }
             context.enqueueWork(() -> onSessionValidation(player, token, info, result));
@@ -303,13 +350,16 @@ public final class ServerAuth {
         switch (result.outcome()) {
             case VALID -> acceptSession(player, token, info);
             case INVALID -> {
-                AuthMod.LOGGER.warn("Rejected /log token for {}: {} ({})",
-                        info.name(), detail(result), result.errorCode());
-                player.sendSystemMessage(Component.translatable("authmod.auth.login_failed", detail(result)));
+                AuthLog.LOGGER.warn("[auth] /log rejected: player={}, code={}, message={}, requestId={}",
+                        player.getGameProfile().getName(), result.errorCode(), AuthLog.brief(result.message(), 200),
+                        AuthLog.requestId(result.requestId()));
+                player.sendSystemMessage(MessageConfig.server("loginFailed", "authmod.auth.login_failed", MessageConfig.Kind.ERROR, detail(result)));
             }
             case ERROR -> {
-                AuthMod.LOGGER.warn("Could not validate the /log token for {}: {}", info.name(), result.message());
-                player.sendSystemMessage(Component.translatable("authmod.auth.login_failed", result.message()));
+                AuthLog.LOGGER.warn("[auth] /log validation error: player={}, message={}, requestId={}",
+                        player.getGameProfile().getName(), AuthLog.brief(result.message(), 200),
+                        AuthLog.requestId(result.requestId()));
+                player.sendSystemMessage(MessageConfig.server("loginFailed", "authmod.auth.login_failed", MessageConfig.Kind.ERROR, result.message()));
             }
         }
     }
@@ -318,9 +368,10 @@ public final class ServerAuth {
         AuthState.markAuthenticated(player.getUUID());
         cacheToken(token, info);
         AuthEnforcement.clearBlindness(player);
-        player.sendSystemMessage(Component.translatable("authmod.auth.login_success",
+        player.sendSystemMessage(MessageConfig.server("loginSuccess", "authmod.auth.login_success", MessageConfig.Kind.SUCCESS,
                 info.name() == null ? player.getGameProfile().getName() : info.name()));
-        AuthMod.LOGGER.info("Player {} authenticated via /log", player.getGameProfile().getName());
+        AuthLog.LOGGER.info("[auth] Authenticated via /log: player={}, {}", player.getGameProfile().getName(),
+                AuthLog.tokenSummary(info));
     }
 
     /**
@@ -330,6 +381,8 @@ public final class ServerAuth {
     public static void handleAccountHint(AuthAccountHintPayload payload, IPayloadContext context) {
         if (context.player() instanceof ServerPlayer player && AuthServerConfig.ENABLED.get()) {
             AuthState.setAccountHint(player.getUUID(), payload.knownAccount());
+            AuthLog.LOGGER.debug("[auth] Account hint updated: player={}, knownAccount={}",
+                    player.getGameProfile().getName(), payload.knownAccount());
         }
     }
 
@@ -359,7 +412,7 @@ public final class ServerAuth {
         try {
             context.finishCurrentTask(AuthConfigurationTask.TYPE);
         } catch (RuntimeException e) {
-            AuthMod.LOGGER.debug("Could not finish the auth configuration task: {}", e.toString());
+            AuthLog.LOGGER.debug("Could not finish the auth configuration task: {}", e.toString());
         }
     }
 
@@ -368,7 +421,7 @@ public final class ServerAuth {
         try {
             context.disconnect(reason);
         } catch (RuntimeException e) {
-            AuthMod.LOGGER.debug("Could not disconnect the client: {}", e.toString());
+            AuthLog.LOGGER.debug("Could not disconnect the client: {}", e.toString());
         }
     }
 
