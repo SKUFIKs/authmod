@@ -30,6 +30,20 @@
   "authmod.configuration.authTimeoutSeconds": "Таймер авторизации (сек, 0 = выкл.)",
   "authmod.configuration.authAttemptCooldownSeconds": "Задержка между попытками входа (сек)",
 
+  "authmod.configuration.chatLocalRadius": "Радиус локального чата (блоки)",
+
+  "authmod.chat.tab.all": "Все",
+  "authmod.chat.tab.global": "Глобальный",
+  "authmod.chat.tab.local": "Локальный",
+  "authmod.chat.tab.country": "Страна",
+  "authmod.chat.tab.admin": "Админ",
+  "authmod.chat.selected": "Канал чата: %s",
+  "authmod.chat.sending": "Отправка: %s",
+  "authmod.chat.auth_required": "Сначала авторизуйтесь, чтобы использовать каналы чата.",
+  "authmod.chat.no_country": "Вы не состоите в стране/команде.",
+  "authmod.chat.no_admins": "Сейчас нет админов онлайн.",
+  "authmod.chat.unsupported": "Этот сервер не поддерживает каналы чата.",
+
   "authmod.auth.title": "Аккаунт UnderMine",
   "authmod.auth.login": "Логин",
   "authmod.auth.login_hint": "Логин",

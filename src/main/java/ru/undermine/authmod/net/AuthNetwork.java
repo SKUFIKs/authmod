@@ -10,6 +10,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 import ru.undermine.authmod.AuthMod;
 import ru.undermine.authmod.auth.AuthServerConfig;
+import ru.undermine.authmod.server.ChatChannelService;
 
 /**
  * Registers the authentication payloads (configuration phase) and the configuration
@@ -40,6 +41,10 @@ public final class AuthNetwork {
                 AuthAccountHintPayload.TYPE,
                 AuthAccountHintPayload.STREAM_CODEC,
                 ServerAuth::handleAccountHint);
+        registrar.playToServer(
+                ChatChannelPayload.TYPE,
+                ChatChannelPayload.STREAM_CODEC,
+                ChatChannelService::handle);
     }
 
     public static void registerConfigurationTasks(RegisterConfigurationTasksEvent event) {

@@ -29,6 +29,7 @@ import ru.undermine.authmod.auth.AuthGuard;
 import ru.undermine.authmod.auth.TokenInfo;
 import ru.undermine.authmod.auth.TokenValidator;
 import ru.undermine.authmod.client.AuthCommands;
+import ru.undermine.authmod.client.ChatChannelCommands;
 import ru.undermine.authmod.client.gui.AuthScreen;
 import ru.undermine.authmod.net.ClientAuth;
 
@@ -97,6 +98,7 @@ public class AuthModClient {
     @SubscribeEvent
     static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         AuthCommands.register(event.getDispatcher());
+        ChatChannelCommands.register(event.getDispatcher());
     }
 
     /**

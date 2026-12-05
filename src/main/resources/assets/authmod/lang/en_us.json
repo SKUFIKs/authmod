@@ -30,6 +30,20 @@
   "authmod.configuration.authTimeoutSeconds": "Auth timeout (seconds, 0 = off)",
   "authmod.configuration.authAttemptCooldownSeconds": "Auth attempt cooldown (seconds)",
 
+  "authmod.configuration.chatLocalRadius": "Local chat radius (blocks)",
+
+  "authmod.chat.tab.all": "All",
+  "authmod.chat.tab.global": "Global",
+  "authmod.chat.tab.local": "Local",
+  "authmod.chat.tab.country": "Country",
+  "authmod.chat.tab.admin": "Admin",
+  "authmod.chat.selected": "Chat channel: %s",
+  "authmod.chat.sending": "Sending: %s",
+  "authmod.chat.auth_required": "Sign in before using chat channels.",
+  "authmod.chat.no_country": "You are not in a country/team.",
+  "authmod.chat.no_admins": "No admins are online right now.",
+  "authmod.chat.unsupported": "This server does not support chat channels.",
+
   "authmod.auth.title": "UnderMine account",
   "authmod.auth.login": "Username",
   "authmod.auth.login_hint": "Username",

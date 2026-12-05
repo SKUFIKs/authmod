@@ -65,6 +65,10 @@ public final class AuthServerConfig {
             .comment("Minimum delay between authentication attempts from one player")
             .defineInRange("authAttemptCooldownSeconds", 3, 0, 60);
 
+    public static final ModConfigSpec.IntValue CHAT_LOCAL_RADIUS = BUILDER
+            .comment("Maximum distance in blocks for messages in the local chat channel")
+            .defineInRange("chatLocalRadius", 100, 1, 10000);
+
     public static final ModConfigSpec SPEC = BUILDER.build();
 
     private AuthServerConfig() {
