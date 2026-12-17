@@ -49,6 +49,18 @@ public final class AuthServerConfig {
             .comment("Ed25519 server identity key file, relative to the config directory")
             .define("serverKeyFile", "authmod-server-key.json");
 
+    public static final ModConfigSpec.BooleanValue AUTO_REGISTER_SERVER_KEY = BUILDER
+            .comment("Automatically upload the generated Ed25519 public key to the UnderMine API at server startup")
+            .define("autoRegisterServerKey", true);
+
+    public static final ModConfigSpec.ConfigValue<String> SERVER_KEY_REGISTRATION_TOKEN = BUILDER
+            .comment("Shared X-Internal-Token for automatic public-key registration; env UNDERMINE_SERVER_AUTH_TOKEN overrides; falls back to chatReportToken / UNDERMINE_CHAT_TOKEN")
+            .define("serverKeyRegistrationToken", "");
+
+    public static final ModConfigSpec.ConfigValue<String> REGISTER_SERVER_KEY_ENDPOINT = BUILDER
+            .comment("Endpoint template for automatic public-key registration; {serverId} is replaced with the configured serverId")
+            .define("registerServerKeyEndpoint", ApiEndpoints.DEFAULT_SERVER_KEY_REGISTRATION_ENDPOINT);
+
     public static final ModConfigSpec.ConfigValue<String> VALIDATE_SERVER_PROOF_ENDPOINT = BUILDER
             .comment("Endpoint that validates a server-scoped proof; appended to the API base URL")
             .define("validateServerProofEndpoint", "/api/v1.0/auth/server-assertion/validate");

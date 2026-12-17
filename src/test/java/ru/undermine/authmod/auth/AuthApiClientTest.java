@@ -150,4 +150,37 @@ class AuthApiClientTest {
         assertEquals("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                 response.keys().get(0).fingerprint());
     }
+
+    @Test
+    void parsesServerKeyRegistrationResponse() {
+        AuthApiClient.ServerKeyRegistrationResponse response =
+                AuthApiClient.parseServerKeyRegistrationResponse(200, """
+                        {
+                          "serverId": 1,
+                          "fingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                          "publicKey": "base64url-key",
+                          "algorithm": "Ed25519",
+                          "isActive": true
+                        }
+                        """);
+
+        assertTrue(response.success());
+        assertEquals("base64url-key", response.publicKey());
+        assertEquals("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                response.fingerprint());
+        assertEquals("Ed25519", response.algorithm());
+        assertTrue(response.active());
+    }
+
+    @Test
+    void parsesServerKeyRegistrationFailure() {
+        AuthApiClient.ServerKeyRegistrationResponse response =
+                AuthApiClient.parseServerKeyRegistrationResponse(401, """
+                        {"error":"UNAUTHORIZED","message":"A valid X-Internal-Token header is required.","request_id":"req-11"}
+                        """);
+
+        assertFalse(response.success());
+        assertEquals("UNAUTHORIZED", response.errorCode());
+        assertEquals("req-11", response.requestId());
+    }
 }

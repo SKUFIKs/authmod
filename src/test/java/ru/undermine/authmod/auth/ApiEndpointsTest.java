@@ -24,6 +24,18 @@ class ApiEndpointsTest {
     }
 
     @Test
+    void buildsServerKeyRegistrationUrlFromTemplate() {
+        assertEquals("https://api.example.com/api/v1.0/servers/42/auth-keys",
+                ApiEndpoints.serverKeyRegistrationUrl(
+                        "https://api.example.com/",
+                        "/api/v1.0/servers/{serverId}/auth-keys",
+                        "42"));
+        assertEquals("https://api.example.com/api/v1.0/servers/7/auth-keys",
+                ApiEndpoints.serverKeyRegistrationUrl(
+                        "https://api.example.com", " ", "7"));
+    }
+
+    @Test
     void rejectsPlainHttpExceptLoopback() {
         assertTrue(HttpJson.isAllowedTransport(URI.create("https://api.example.com/api")));
         assertFalse(HttpJson.isAllowedTransport(URI.create("http://api.example.com/api")));

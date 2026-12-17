@@ -24,9 +24,31 @@
 [auth] Server proof identity ready: serverId=<numeric id>, publicKey=<base64url raw 32 bytes>, fingerprint=<64-char lowercase hex>, keyFile=<path>
 ```
 
-Его нужно зарегистрировать в API:
-`POST /api/v1.0/admin/servers/{serverId}/auth-keys`
-с `{"publicKey":"...","label":"..."}`.
+При `autoRegisterServerKey = true` сервер автоматически отправляет публичный ключ в API:
+
+```http
+POST /api/v1.0/servers/{serverId}/auth-keys
+X-Internal-Token: <shared server token>
+Content-Type: application/json
+```
+
+```json
+{
+  "publicKey": "<base64url raw 32-byte Ed25519 public key>",
+  "fingerprint": "<64-char lowercase SHA-256>",
+  "label": "authmod-auto"
+}
+```
+
+API проверяет fingerprint, сохраняет канонический base64url 32-byte public key и
+идемпотентно подтверждает повторную регистрацию того же ключа. Отозванный ключ или
+ключ, уже привязанный к другому серверу, не перерегистрируется.
+
+Общий токен берётся из `serverKeyRegistrationToken` / env
+`UNDERMINE_SERVER_AUTH_TOKEN`; если он пуст, используется `chatReportToken` /
+`UNDERMINE_CHAT_TOKEN`. На API это `ServerAuth__KeyRegistrationToken`, с fallback на
+`ServerChat__InternalToken`. Ручная регистрация через
+`POST /api/v1.0/admin/servers/{serverId}/auth-keys` остаётся доступной для ротации.
 
 Публичный список активных ключей:
 
@@ -202,6 +224,9 @@ API проверяет ES256-подпись, issuer, `typ=server_proof`, `aud=se
 |---|---|---|
 | `serverId` | пусто | Числовой `server_manifests.id`; задаёт v3. Env override: `UNDERMINE_AUTH_SERVER_ID` |
 | `serverKeyFile` | `authmod-server-key.json` | Ed25519-ключ относительно `config/` |
+| `autoRegisterServerKey` | `true` | Автоматически регистрировать публичный ключ в API при старте |
+| `serverKeyRegistrationToken` | пусто | Общий `X-Internal-Token`; env `UNDERMINE_SERVER_AUTH_TOKEN`; fallback на chat token |
+| `registerServerKeyEndpoint` | `/api/v1.0/servers/{serverId}/auth-keys` | Шаблон эндпоинта регистрации |
 | `validateServerProofEndpoint` | `/api/v1.0/auth/server-assertion/validate` | Погашение proof |
 
 ## Ответственность лаунчера

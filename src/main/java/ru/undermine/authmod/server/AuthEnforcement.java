@@ -36,6 +36,8 @@ import ru.undermine.authmod.AuthMod;
 import ru.undermine.authmod.auth.AuthLog;
 import ru.undermine.authmod.auth.AuthServerConfig;
 import ru.undermine.authmod.auth.MessageConfig;
+import ru.undermine.authmod.auth.ServerAuthKeyRegistrar;
+import ru.undermine.authmod.auth.ServerIdentity;
 import ru.undermine.authmod.auth.ServerIdentityProvider;
 import ru.undermine.authmod.net.ServerAuth;
 
@@ -119,8 +121,9 @@ public final class AuthEnforcement {
     @SubscribeEvent
     static void onServerStarting(ServerStartingEvent event) {
         if (ServerIdentityProvider.isProofConfigured()) {
-            // Generate the Ed25519 key and log its public part at startup so it can be registered in the API.
-            ServerIdentityProvider.getIfConfigured();
+            // Generate/load the Ed25519 key, then automatically register its public part in the API.
+            ServerIdentity identity = ServerIdentityProvider.getIfConfigured();
+            ServerAuthKeyRegistrar.registerIfConfigured(identity);
         }
     }
 
