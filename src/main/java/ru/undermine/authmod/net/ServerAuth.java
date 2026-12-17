@@ -191,7 +191,7 @@ public final class ServerAuth {
 
         final String credential = decrypted.token().trim();
         GameProfile profile = profile(context);
-        if (profile == null && context.player() instanceof ServerPlayer player) {
+        if (profile == null && !configuration && context.player() instanceof ServerPlayer player) {
             profile = player.getGameProfile();
         }
         UUID playerId = profile == null ? null : profile.getId();
@@ -266,9 +266,12 @@ public final class ServerAuth {
             clearConnection(context.connection());
             return;
         }
-        ServerPlayer player = context.player() instanceof ServerPlayer p ? p : null;
-        if (!configuration && player == null) {
-            return;
+        ServerPlayer player = null;
+        if (!configuration) {
+            player = context.player() instanceof ServerPlayer p ? p : null;
+            if (player == null) {
+                return;
+            }
         }
         GameProfile effectiveProfile = configuration
                 ? profile

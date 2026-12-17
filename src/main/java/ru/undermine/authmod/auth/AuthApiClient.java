@@ -86,6 +86,23 @@ public final class AuthApiClient {
         }
     }
 
+    public record ServerKeyRegistrationResponse(
+            boolean success,
+            String publicKey,
+            String fingerprint,
+            String algorithm,
+            boolean active,
+            String message,
+            String errorCode,
+            int status,
+            String requestId) {
+
+        public static ServerKeyRegistrationResponse failure(String message) {
+            return new ServerKeyRegistrationResponse(false, "", "", "", false,
+                    message, "", 0, "");
+        }
+    }
+
     /**
      * Client entry point: API URL/endpoints come from the client config/environment.
      */
@@ -260,6 +277,30 @@ public final class AuthApiClient {
                 .thenApply(AuthApiClient::parseServerAuthKeys);
     }
 
+    /**
+     * Registers this game server's Ed25519 public key in the UnderMine API. The request is
+     * authenticated with the shared server internal token, never with a user bearer token.
+     */
+    public static CompletableFuture<ServerKeyRegistrationResponse> registerServerAuthKeyAsync(
+            String baseUrl, String endpointTemplate, int timeoutSeconds, String internalToken,
+            String serverId, String publicKey, String fingerprint) {
+        String url = ApiEndpoints.serverKeyRegistrationUrl(baseUrl, endpointTemplate, serverId);
+        AuthLog.LOGGER.info("[auth] Server public key registration request: serverId={}, fingerprint={}, endpoint={}",
+                AuthLog.brief(serverId, 64), AuthLog.brief(fingerprint, 64), url);
+
+        JsonObject payload = new JsonObject();
+        payload.addProperty("publicKey", publicKey);
+        payload.addProperty("fingerprint", fingerprint);
+        payload.addProperty("label", "authmod-auto");
+
+        return HttpJson.postAsync(url, null, payload.toString(), timeoutSeconds, internalToken)
+                .thenApply(response -> {
+                    ServerKeyRegistrationResponse result = parseServerKeyRegistration(response);
+                    logServerKeyRegistration(serverId, result);
+                    return result;
+                });
+    }
+
     private static AuthResponse parseRegistration(HttpJson.Response response, String login) {
         if (response.status() == 0) {
             return AuthResponse.failure(response.body());
@@ -427,6 +468,43 @@ public final class AuthApiClient {
                 optStringOr(json, "request_id", "requestId", ""));
     }
 
+    private static ServerKeyRegistrationResponse parseServerKeyRegistration(HttpJson.Response response) {
+        if (response.status() == 0) {
+            return new ServerKeyRegistrationResponse(false, "", "", "", false,
+                    response.body(), "", 0, "");
+        }
+        if (!response.ok()) {
+            AuthResponse failure = parseFailure(response);
+            return new ServerKeyRegistrationResponse(false, "", "", "", false,
+                    failure.message(), failure.errorCode(), response.status(), failure.requestId());
+        }
+        JsonObject json = HttpJson.parseObject(response.body());
+        if (json == null) {
+            return new ServerKeyRegistrationResponse(false, "", "", "", false,
+                    "Unexpected server auth key registration response.", "", response.status(), "");
+        }
+        String publicKey = optString(json, "publicKey", "PublicKey");
+        String fingerprint = optString(json, "fingerprint", "Fingerprint");
+        String algorithm = optString(json, "algorithm", "Algorithm");
+        if (publicKey == null || publicKey.isBlank() || fingerprint == null || fingerprint.isBlank()) {
+            return new ServerKeyRegistrationResponse(false, "", "", "", false,
+                    "The auth server returned no saved public key.", "", response.status(),
+                    optStringOr(json, "request_id", "requestId", ""));
+        }
+        boolean active = !json.has("isActive") && !json.has("IsActive")
+                || optBoolean(json, "isActive", "IsActive");
+        return new ServerKeyRegistrationResponse(
+                true,
+                publicKey.trim(),
+                fingerprint.trim(),
+                algorithm == null || algorithm.isBlank() ? "Ed25519" : algorithm.trim(),
+                active,
+                optStringOr(json, "message", "Message", ""),
+                "",
+                response.status(),
+                optStringOr(json, "request_id", "requestId", ""));
+    }
+
     private static void logServerAssertion(String serverId, ServerAssertionResponse response) {
         if (response.success()) {
             AuthLog.LOGGER.info("[auth] Server assertion OK: serverId={}, http={}, requestId={}, proofLength={}",
@@ -434,6 +512,19 @@ public final class AuthApiClient {
                     response.proof().length());
         } else {
             AuthLog.LOGGER.warn("[auth] Server assertion failed: serverId={}, http={}, code={}, message={}, requestId={}",
+                    AuthLog.brief(serverId, 64), response.status(),
+                    response.errorCode() == null || response.errorCode().isBlank() ? "-" : response.errorCode(),
+                    AuthLog.brief(response.message(), 200), AuthLog.requestId(response.requestId()));
+        }
+    }
+
+    private static void logServerKeyRegistration(String serverId, ServerKeyRegistrationResponse response) {
+        if (response.success()) {
+            AuthLog.LOGGER.info("[auth] Server public key registration OK: serverId={}, fingerprint={}, active={}, http={}",
+                    AuthLog.brief(serverId, 64), AuthLog.brief(response.fingerprint(), 64),
+                    response.active(), response.status());
+        } else {
+            AuthLog.LOGGER.warn("[auth] Server public key registration failed: serverId={}, http={}, code={}, message={}, requestId={}",
                     AuthLog.brief(serverId, 64), response.status(),
                     response.errorCode() == null || response.errorCode().isBlank() ? "-" : response.errorCode(),
                     AuthLog.brief(response.message(), 200), AuthLog.requestId(response.requestId()));
@@ -585,5 +676,10 @@ public final class AuthApiClient {
 
     public static ServerAuthKeysResponse parseServerAuthKeysResponse(int status, String body) {
         return parseServerAuthKeys(new HttpJson.Response(status, body));
+    }
+
+    /** Exposed for tests: parses a raw server auth key registration response body. */
+    public static ServerKeyRegistrationResponse parseServerKeyRegistrationResponse(int status, String body) {
+        return parseServerKeyRegistration(new HttpJson.Response(status, body));
     }
 }

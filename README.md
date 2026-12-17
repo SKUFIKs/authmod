@@ -354,6 +354,9 @@ apiBaseUrl = "https://api.example.com"
 validateEndpoint = "/api/v1.0/validate-token"
 serverId = ""
 serverKeyFile = "authmod-server-key.json"
+autoRegisterServerKey = true
+serverKeyRegistrationToken = ""
+registerServerKeyEndpoint = "/api/v1.0/servers/{serverId}/auth-keys"
 validateServerProofEndpoint = "/api/v1.0/auth/server-assertion/validate"
 httpTimeoutSeconds = 10
 validationCacheSeconds = 300
@@ -381,6 +384,9 @@ chatLocalRadius = 100
 | `validateEndpoint` | `/api/v1.0/validate-token` | Путь проверки |
 | `serverId` | пусто | Числовой `server_manifests.id`; задаёт proof-режим v3 (env `UNDERMINE_AUTH_SERVER_ID`) |
 | `serverKeyFile` | `authmod-server-key.json` | Ed25519-ключ сервера в `config/` |
+| `autoRegisterServerKey` | `true` | Автоматически отправлять публичный ключ в API при старте сервера |
+| `serverKeyRegistrationToken` | — | Общий `X-Internal-Token` для регистрации ключа; env `UNDERMINE_SERVER_AUTH_TOKEN`; fallback на `chatReportToken` / `UNDERMINE_CHAT_TOKEN` |
+| `registerServerKeyEndpoint` | `/api/v1.0/servers/{serverId}/auth-keys` | Шаблон эндпоинта автоматической регистрации ключа |
 | `validateServerProofEndpoint` | `/api/v1.0/auth/server-assertion/validate` | Погашение server proof через API |
 | `httpTimeoutSeconds` | `10` | Таймаут проверки |
 | `validationCacheSeconds` | `300` | Кэш/интервал перепроверки legacy bearer-сессий; `0` — без кэша (срок сессии всё равно соблюдается) |
@@ -457,6 +463,11 @@ JWT-подобные аргументы маскируются (`***`) в лог
 Для dedicated-сервера `serverId` задаётся в `authmod-server.toml` или через отдельную
 переменную `UNDERMINE_AUTH_SERVER_ID` (она не конфликтует с клиентской
 `UNDERMINE_SERVER_ID`, которую выставляет лаунчер).
+При включённом `autoRegisterServerKey` сервер сам регистрирует публичный ключ в API
+через `POST /api/v1.0/servers/{serverId}/auth-keys` с заголовком
+`X-Internal-Token` (`UNDERMINE_SERVER_AUTH_TOKEN`, `serverKeyRegistrationToken` или
+fallback `UNDERMINE_CHAT_TOKEN` / `chatReportToken`). Повторный запуск идемпотентен;
+приватный ключ остаётся только в `authmod-server-key.json`.
 
 Настройка API в лаунчере:
 

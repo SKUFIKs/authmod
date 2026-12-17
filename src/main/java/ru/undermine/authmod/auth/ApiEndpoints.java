@@ -10,6 +10,8 @@ import javax.annotation.Nullable;
 public final class ApiEndpoints {
     public static final String DEFAULT_BASE_URL = "https://api.example.com";
     public static final String ENV_API_BASE_URL = "UNDERMINE_API_URL";
+    public static final String DEFAULT_SERVER_KEY_REGISTRATION_ENDPOINT =
+            "/api/v1.0/servers/{serverId}/auth-keys";
 
     private ApiEndpoints() {
     }
@@ -55,6 +57,14 @@ public final class ApiEndpoints {
 
     public static String serverAuthKeysUrl(String baseUrl, String serverId) {
         return join(baseUrl, "/api/v1.0/servers/" + serverId + "/auth-keys");
+    }
+
+    public static String serverKeyRegistrationUrl(String baseUrl, @Nullable String endpointTemplate,
+                                                  String serverId) {
+        String template = endpointTemplate == null || endpointTemplate.isBlank()
+                ? DEFAULT_SERVER_KEY_REGISTRATION_ENDPOINT
+                : endpointTemplate.trim();
+        return join(baseUrl, template.replace("{serverId}", serverId));
     }
 
     public static int timeoutSeconds() {
