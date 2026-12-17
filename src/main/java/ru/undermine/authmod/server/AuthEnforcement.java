@@ -27,13 +27,16 @@ import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 import ru.undermine.authmod.AuthMod;
 import ru.undermine.authmod.auth.AuthLog;
 import ru.undermine.authmod.auth.AuthServerConfig;
 import ru.undermine.authmod.auth.MessageConfig;
+import ru.undermine.authmod.auth.ServerIdentityProvider;
 import ru.undermine.authmod.net.ServerAuth;
 
 /**
@@ -50,11 +53,16 @@ public final class AuthEnforcement {
     }
 
     private static boolean restricted(Player player) {
-        return player instanceof ServerPlayer serverPlayer
-                && AuthServerConfig.ENABLED.get()
-                && (serverPlayer.server.isDedicatedServer()
-                    || AuthServerConfig.ENFORCE_ON_INTEGRATED_SERVER.get())
-                && !AuthState.isAuthenticated(serverPlayer.getUUID());
+        if (!(player instanceof ServerPlayer serverPlayer)
+                || !AuthServerConfig.ENABLED.get()
+                || AuthState.isAuthenticated(serverPlayer.getUUID())) {
+            return false;
+        }
+        if (serverPlayer.server.isDedicatedServer() || AuthServerConfig.ENFORCE_ON_INTEGRATED_SERVER.get()) {
+            return true;
+        }
+        // In singleplayer/LAN the local host stays unrestricted by default, but remote LAN guests do not.
+        return !serverPlayer.server.isSingleplayerOwner(serverPlayer.getGameProfile());
     }
 
     @SubscribeEvent
@@ -109,6 +117,19 @@ public final class AuthEnforcement {
     }
 
     @SubscribeEvent
+    static void onServerStarting(ServerStartingEvent event) {
+        if (ServerIdentityProvider.isProofConfigured()) {
+            // Generate the Ed25519 key and log its public part at startup so it can be registered in the API.
+            ServerIdentityProvider.getIfConfigured();
+        }
+    }
+
+    @SubscribeEvent
+    static void onServerTick(ServerTickEvent.Post event) {
+        ServerAuth.serverTick(event.getServer());
+    }
+
+    @SubscribeEvent
     static void onPlayerTick(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || !restricted(player)) {
             return;
@@ -152,12 +173,12 @@ public final class AuthEnforcement {
             return;
         }
 
-        event.setCanceled(true);
         Player player = event.getPlayer();
         if (!READDING.add(player.getUUID())) {
             // Already restoring a stack: allow the overflow drop to avoid an infinite loop.
             return;
         }
+        event.setCanceled(true);
         try {
             ItemStack stack = event.getEntity().getItem().copy();
             if (!player.getInventory().add(stack)) {

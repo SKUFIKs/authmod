@@ -334,8 +334,11 @@ public class AuthScreen extends Screen {
                         return;
                     }
 
+                    boolean registration = this.verificationRegistration;
+                    this.challengeId = "";
+                    this.botLink = "";
                     setVerificationMode(false);
-                    finishAuth(response, null, false);
+                    finishAuth(response, null, registration);
                 }));
     }
 
@@ -375,16 +378,19 @@ public class AuthScreen extends Screen {
             return;
         }
 
-        String appLink = TelegramLink.appLink(this.botLink);
+        String target = TelegramLink.appLink(this.botLink);
+        if (target == null || target.isBlank()) {
+            target = TelegramLink.safeWebLink(this.botLink);
+        }
+        if (target == null || target.isBlank()) {
+            setStatus(Component.translatable("authmod.auth.verify.no_link"), errorColor());
+            return;
+        }
         try {
-            Util.getPlatform().openUri(appLink == null || appLink.isBlank() ? this.botLink : appLink);
-        } catch (Exception first) {
-            try {
-                Util.getPlatform().openUri(this.botLink);
-            } catch (Exception second) {
-                AuthLog.LOGGER.warn("[auth] Could not open the Telegram link: {}", first.toString());
-                setStatus(Component.translatable("authmod.auth.verify.open_failed"), errorColor());
-            }
+            Util.getPlatform().openUri(target);
+        } catch (Exception e) {
+            AuthLog.LOGGER.warn("[auth] Could not open the Telegram link: {}", e.toString());
+            setStatus(Component.translatable("authmod.auth.verify.open_failed"), errorColor());
         }
     }
 
@@ -467,7 +473,11 @@ public class AuthScreen extends Screen {
         if (this.busy) {
             return;
         }
-        SessionStore.clear();
+        if (!SessionStore.clear()) {
+            AuthLog.LOGGER.warn("[auth] Could not remove the saved in-game session");
+            setStatus(Component.translatable("authmod.auth.sign_out_failed"), errorColor());
+            return;
+        }
         AuthLog.LOGGER.info("[auth] Account screen sign out: launcherTokenPresent={}",
                 LauncherTokenProvider.find().isPresent());
         if (LauncherTokenProvider.find().isPresent()) {

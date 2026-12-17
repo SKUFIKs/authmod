@@ -6,6 +6,7 @@ import java.util.Base64;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -61,6 +62,27 @@ class JwtDecoderTest {
     void rejectsNonJwtInput() {
         assertThrows(IllegalArgumentException.class, () -> JwtDecoder.decode("not-a-token", "test"));
         assertThrows(IllegalArgumentException.class, () -> JwtDecoder.decode("", "test"));
+    }
+
+    @Test
+    void treatsExpZeroAsExpiredRatherThanMissing() {
+        TokenInfo info = JwtDecoder.decode(token("""
+                {"sub":"7","unique_name":"Alex","exp":0}
+                """), "test");
+
+        assertTrue(info.hasExpiry());
+        assertTrue(info.isExpired(0));
+        assertTrue(info.isExpired(1_900_000_000L));
+    }
+
+    @Test
+    void treatsMissingExpAsNoExpiry() {
+        TokenInfo info = JwtDecoder.decode(token("""
+                {"sub":"7","unique_name":"Alex"}
+                """), "test");
+
+        assertFalse(info.hasExpiry());
+        assertTrue(!info.isExpired(1_900_000_000L));
     }
 
     private static String token(String payloadJson) {

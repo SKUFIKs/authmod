@@ -73,6 +73,7 @@ public final class TokenValidator {
      * {@code 401}/{@code 403} mean the token is invalid; other non-2xx statuses are errors.
      */
     static Result parse(int status, String body) {
+        boolean success = status >= 200 && status < 300;
         boolean rejected = status == 401 || status == 403;
         JsonObject json = HttpJson.parseObject(body);
         String requestId = json == null ? "" : optStringOr(json, "request_id", "requestId", "");
@@ -82,13 +83,25 @@ public final class TokenValidator {
             String message = optString(json, "message", "Message");
             String error = optString(json, "error", "Error");
 
-            if (valid != null) {
-                return new Result(valid ? Outcome.VALID : Outcome.INVALID,
+            if (rejected) {
+                return new Result(Outcome.INVALID,
                         message == null || message.isBlank() ? "HTTP " + status : message,
                         error == null ? "" : error,
                         requestId);
             }
-            if (rejected) {
+            if (!success) {
+                return new Result(Outcome.ERROR,
+                        message == null || message.isBlank() ? "HTTP " + status : message,
+                        error == null ? "" : error,
+                        requestId);
+            }
+            if (Boolean.TRUE.equals(valid)) {
+                return new Result(Outcome.VALID,
+                        message == null || message.isBlank() ? "HTTP " + status : message,
+                        error == null ? "" : error,
+                        requestId);
+            }
+            if (Boolean.FALSE.equals(valid)) {
                 return new Result(Outcome.INVALID,
                         message == null || message.isBlank() ? "HTTP " + status : message,
                         error == null ? "" : error,

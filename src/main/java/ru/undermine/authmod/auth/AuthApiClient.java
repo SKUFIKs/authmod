@@ -1,10 +1,15 @@
 package ru.undermine.authmod.auth;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import javax.annotation.Nullable;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+
+import ru.undermine.authmod.net.AuthCrypto;
 
 /**
  * Client-side /login and /register calls used by the in-game auth screen and the
@@ -50,6 +55,34 @@ public final class AuthApiClient {
             return requiresVerification
                     && challengeId != null && !challengeId.isBlank()
                     && botLink != null && !botLink.isBlank();
+        }
+    }
+
+    public record ServerAssertionResponse(
+            boolean success,
+            String proof,
+            String message,
+            String errorCode,
+            int status,
+            String requestId) {
+
+        public static ServerAssertionResponse failure(String message) {
+            return new ServerAssertionResponse(false, "", message, "", 0, "");
+        }
+    }
+
+    public record ServerAuthKey(String publicKey, String fingerprint, String algorithm) {
+    }
+
+    public record ServerAuthKeysResponse(
+            boolean success,
+            List<ServerAuthKey> keys,
+            String message,
+            int status,
+            String requestId) {
+
+        public static ServerAuthKeysResponse failure(String message) {
+            return new ServerAuthKeysResponse(false, List.of(), message, 0, "");
         }
     }
 
@@ -164,6 +197,69 @@ public final class AuthApiClient {
         });
     }
 
+    /**
+     * Exchanges a signed server challenge for a short-lived server-scoped proof.
+     * The user bearer token is sent only to the UnderMine API, never to the game server.
+     */
+    public static CompletableFuture<ServerAssertionResponse> requestServerAssertionAsync(
+            String serverId, byte[] nonce, String serverKeyFingerprint,
+            byte[] ephemeralPublicKey, byte[] challengeSignature) {
+        return requestServerAssertionAsync(
+                currentUserToken(), serverId, nonce, serverKeyFingerprint,
+                ephemeralPublicKey, challengeSignature);
+    }
+
+    public static CompletableFuture<ServerAssertionResponse> requestServerAssertionAsync(
+            @Nullable String bearerToken, String serverId, byte[] nonce, String serverKeyFingerprint,
+            byte[] ephemeralPublicKey, byte[] challengeSignature) {
+        return requestServerAssertionAsync(
+                ApiEndpoints.baseUrl(),
+                ApiEndpoints.serverAssertionEndpoint(),
+                ApiEndpoints.timeoutSeconds(),
+                bearerToken,
+                serverId, nonce, serverKeyFingerprint, ephemeralPublicKey, challengeSignature);
+    }
+
+    public static CompletableFuture<ServerAssertionResponse> requestServerAssertionAsync(
+            String baseUrl, String endpoint, int timeoutSeconds, @Nullable String bearerToken,
+            String serverId, byte[] nonce, String serverKeyFingerprint,
+            byte[] ephemeralPublicKey, byte[] challengeSignature) {
+        if (bearerToken == null || bearerToken.isBlank()) {
+            return CompletableFuture.completedFuture(
+                    ServerAssertionResponse.failure("No user token is available for the API"));
+        }
+        String url = ApiEndpoints.join(baseUrl, endpoint);
+        AuthLog.LOGGER.info("[auth] Server assertion request: serverId={}, endpoint={}",
+                AuthLog.brief(serverId, 64), url);
+
+        JsonObject payload = new JsonObject();
+        payload.addProperty("serverId", serverId);
+        payload.addProperty("nonce", AuthCrypto.base64Url(nonce));
+        payload.addProperty("serverKeyFingerprint", serverKeyFingerprint);
+        payload.addProperty("ephemeralPublicKey", AuthCrypto.base64Url(ephemeralPublicKey));
+        payload.addProperty("challengeSignature", AuthCrypto.base64Url(challengeSignature));
+
+        return HttpJson.postAsync(url, bearerToken, payload.toString(), timeoutSeconds).thenApply(response -> {
+            ServerAssertionResponse result = parseServerAssertion(response);
+            logServerAssertion(serverId, result);
+            return result;
+        });
+    }
+
+    /**
+     * Fetches the active Ed25519 keys registered for a server so the client can verify
+     * the challenge signature locally before requesting a proof.
+     */
+    public static CompletableFuture<ServerAuthKeysResponse> fetchServerAuthKeysAsync(
+            @Nullable String bearerToken, String serverId) {
+        String baseUrl = ApiEndpoints.baseUrl();
+        String url = ApiEndpoints.serverAuthKeysUrl(baseUrl, serverId);
+        AuthLog.LOGGER.debug("[auth] Fetching server auth keys: serverId={}, endpoint={}",
+                AuthLog.brief(serverId, 64), url);
+        return HttpJson.getAsync(url, bearerToken, ApiEndpoints.timeoutSeconds())
+                .thenApply(AuthApiClient::parseServerAuthKeys);
+    }
+
     private static AuthResponse parseRegistration(HttpJson.Response response, String login) {
         if (response.status() == 0) {
             return AuthResponse.failure(response.body());
@@ -188,7 +284,7 @@ public final class AuthApiClient {
                 optStringOr(json, "message", "Message", ""),
                 "",
                 optLong(json, "userId", "UserId"),
-                login,
+                optStringOr(json, "login", "Login", login),
                 "",
                 response.status(),
                 requestId,
@@ -266,6 +362,87 @@ public final class AuthApiClient {
                 response.status(),
                 requestId,
                 0);
+    }
+
+    private static ServerAssertionResponse parseServerAssertion(HttpJson.Response response) {
+        if (response.status() == 0) {
+            return new ServerAssertionResponse(false, "", response.body(), "", 0, "");
+        }
+        if (!response.ok()) {
+            AuthResponse failure = parseFailure(response);
+            return new ServerAssertionResponse(false, "", failure.message(), failure.errorCode(),
+                    response.status(), failure.requestId());
+        }
+        JsonObject json = HttpJson.parseObject(response.body());
+        if (json == null) {
+            return new ServerAssertionResponse(false, "", "Unexpected response from the auth server.",
+                    "", response.status(), "");
+        }
+        String proof = optString(json, "proof", "assertion", "serverProof", "Proof", "Assertion", "ServerProof");
+        String requestId = optStringOr(json, "request_id", "requestId", "");
+        if (proof == null || proof.isBlank()) {
+            String message = optString(json, "message", "Message");
+            return new ServerAssertionResponse(false, "",
+                    message == null || message.isBlank() ? "The auth server returned no server proof." : message,
+                    optStringOr(json, "error", "Error", ""), response.status(), requestId);
+        }
+        return new ServerAssertionResponse(true, proof.trim(), "", "", response.status(), requestId);
+    }
+
+    private static ServerAuthKeysResponse parseServerAuthKeys(HttpJson.Response response) {
+        if (response.status() == 0) {
+            return new ServerAuthKeysResponse(false, List.of(), response.body(), 0, "");
+        }
+        if (!response.ok()) {
+            AuthResponse failure = parseFailure(response);
+            return new ServerAuthKeysResponse(false, List.of(), failure.message(),
+                    response.status(), failure.requestId());
+        }
+        JsonObject json = HttpJson.parseObject(response.body());
+        if (json == null || !json.has("keys") || !json.get("keys").isJsonArray()) {
+            return new ServerAuthKeysResponse(false, List.of(),
+                    "Unexpected server auth keys response.", response.status(), "");
+        }
+        List<ServerAuthKey> keys = new ArrayList<>();
+        for (JsonElement element : json.getAsJsonArray("keys")) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject key = element.getAsJsonObject();
+            String publicKey = optString(key, "publicKey", "PublicKey");
+            String fingerprint = optString(key, "fingerprint", "Fingerprint");
+            if (publicKey == null || publicKey.isBlank() || fingerprint == null || fingerprint.isBlank()) {
+                continue;
+            }
+            String algorithm = optString(key, "algorithm", "Algorithm");
+            keys.add(new ServerAuthKey(publicKey.trim(), fingerprint.trim(),
+                    algorithm == null ? "Ed25519" : algorithm));
+        }
+        if (keys.isEmpty()) {
+            return new ServerAuthKeysResponse(false, List.of(),
+                    "The server has no active auth keys.", response.status(),
+                    optStringOr(json, "request_id", "requestId", ""));
+        }
+        return new ServerAuthKeysResponse(true, List.copyOf(keys), "", response.status(),
+                optStringOr(json, "request_id", "requestId", ""));
+    }
+
+    private static void logServerAssertion(String serverId, ServerAssertionResponse response) {
+        if (response.success()) {
+            AuthLog.LOGGER.info("[auth] Server assertion OK: serverId={}, http={}, requestId={}, proofLength={}",
+                    AuthLog.brief(serverId, 64), response.status(), AuthLog.requestId(response.requestId()),
+                    response.proof().length());
+        } else {
+            AuthLog.LOGGER.warn("[auth] Server assertion failed: serverId={}, http={}, code={}, message={}, requestId={}",
+                    AuthLog.brief(serverId, 64), response.status(),
+                    response.errorCode() == null || response.errorCode().isBlank() ? "-" : response.errorCode(),
+                    AuthLog.brief(response.message(), 200), AuthLog.requestId(response.requestId()));
+        }
+    }
+
+    @Nullable
+    private static String currentUserToken() {
+        return LauncherTokenProvider.find().map(LauncherTokenProvider.Found::token).orElse(null);
     }
 
     private static AuthResponse parseFailure(HttpJson.Response response) {
@@ -399,5 +576,14 @@ public final class AuthApiClient {
     /** Exposed for tests: parses a raw resend/challenge response body. */
     public static AuthResponse parseChallengeResponse(int status, String body) {
         return parseChallengeResponse(new HttpJson.Response(status, body));
+    }
+
+    /** Exposed for tests: parses a raw server-assertion response body. */
+    public static ServerAssertionResponse parseServerAssertionResponse(int status, String body) {
+        return parseServerAssertion(new HttpJson.Response(status, body));
+    }
+
+    public static ServerAuthKeysResponse parseServerAuthKeysResponse(int status, String body) {
+        return parseServerAuthKeys(new HttpJson.Response(status, body));
     }
 }

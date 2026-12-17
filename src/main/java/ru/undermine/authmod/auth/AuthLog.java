@@ -23,7 +23,7 @@ public final class AuthLog {
     }
 
     public static String requestId(@Nullable String value) {
-        return value == null || value.isBlank() ? "-" : value;
+        return value == null || value.isBlank() ? "-" : brief(value, 128);
     }
 
     public static String brief(@Nullable String value, int maxLength) {
@@ -31,19 +31,24 @@ public final class AuthLog {
             return "-";
         }
         String trimmed = value.strip();
-        if (trimmed.length() <= maxLength) {
-            return trimmed;
+        StringBuilder sanitized = new StringBuilder(Math.min(trimmed.length(), Math.max(1, maxLength) + 1));
+        for (int i = 0; i < trimmed.length() && sanitized.length() <= maxLength; i++) {
+            char c = trimmed.charAt(i);
+            sanitized.append(Character.isISOControl(c) || c == '\u2028' || c == '\u2029' ? ' ' : c);
         }
-        return trimmed.substring(0, maxLength) + "…";
+        if (sanitized.length() > maxLength) {
+            return sanitized.substring(0, maxLength) + "…";
+        }
+        return sanitized.toString();
     }
 
     public static String tokenSummary(@Nullable TokenInfo info) {
         if (info == null) {
             return "token=<none>";
         }
-        return "name=" + (info.name() == null ? "-" : info.name())
-                + " userId=" + (info.userId() == null ? "-" : info.userId())
-                + " role=" + (info.role() == null ? "-" : info.role())
+        return "name=" + brief(info.name(), 64)
+                + " userId=" + brief(info.userId(), 64)
+                + " role=" + brief(info.role(), 64)
                 + " expires=" + info.formattedExpiry();
     }
 }

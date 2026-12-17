@@ -114,4 +114,40 @@ class AuthApiClientTest {
         assertFalse(response.success());
         assertEquals("ConnectException: timeout", response.message());
     }
+
+    @Test
+    void parsesServerAssertionResponse() {
+        AuthApiClient.ServerAssertionResponse response = AuthApiClient.parseServerAssertionResponse(200, """
+                {"proof":"signed.server.proof","request_id":"req-9"}
+                """);
+
+        assertTrue(response.success());
+        assertEquals("signed.server.proof", response.proof());
+        assertEquals("req-9", response.requestId());
+    }
+
+    @Test
+    void parsesServerAssertionFailure() {
+        AuthApiClient.ServerAssertionResponse response = AuthApiClient.parseServerAssertionResponse(403, """
+                {"error":"SERVER_NOT_REGISTERED","message":"Unknown server key","request_id":"req-10"}
+                """);
+
+        assertFalse(response.success());
+        assertEquals("SERVER_NOT_REGISTERED", response.errorCode());
+        assertEquals("Unknown server key", response.message());
+        assertEquals("req-10", response.requestId());
+    }
+
+    @Test
+    void parsesServerAuthKeysResponse() {
+        AuthApiClient.ServerAuthKeysResponse response = AuthApiClient.parseServerAuthKeysResponse(200, """
+                {"serverId":1,"keys":[{"fingerprint":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","publicKey":"base64url-key","algorithm":"Ed25519"}]}
+                """);
+
+        assertTrue(response.success());
+        assertEquals(1, response.keys().size());
+        assertEquals("base64url-key", response.keys().get(0).publicKey());
+        assertEquals("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                response.keys().get(0).fingerprint());
+    }
 }

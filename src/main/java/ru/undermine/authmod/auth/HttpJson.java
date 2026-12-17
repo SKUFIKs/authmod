@@ -49,6 +49,31 @@ public final class HttpJson {
         return postAsync(url, bearerToken, jsonBody, timeoutSeconds, null);
     }
 
+    public static CompletableFuture<Response> getAsync(String url, @Nullable String bearerToken, int timeoutSeconds) {
+        HttpRequest request;
+        try {
+            URI uri = URI.create(url);
+            if (!isAllowedTransport(uri)) {
+                throw new IllegalArgumentException("API endpoint must use HTTPS (plain HTTP is allowed only for loopback)");
+            }
+            HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+                    .timeout(Duration.ofSeconds(Math.max(1, timeoutSeconds)))
+                    .header("Accept", "application/json")
+                    .GET();
+            if (bearerToken != null) {
+                builder.header("Authorization", "Bearer " + bearerToken);
+            }
+            request = builder.build();
+        } catch (RuntimeException e) {
+            AuthLog.LOGGER.warn("[auth] Invalid HTTP request: url={}, error={}", url, e.toString());
+            return CompletableFuture.completedFuture(new Response(0, e.getMessage() == null ? "bad request" : e.getMessage()));
+        }
+
+        AuthLog.LOGGER.debug("[auth] HTTP GET {} (bearer={}, timeout={}s)",
+                url, bearerToken != null, Math.max(1, timeoutSeconds));
+        return CompletableFuture.supplyAsync(() -> send(request), EXECUTOR);
+    }
+
     public static CompletableFuture<Response> postAsync(String url, @Nullable String bearerToken, @Nullable String jsonBody,
                                                         int timeoutSeconds, @Nullable String internalToken) {
         HttpRequest request;
@@ -71,7 +96,11 @@ public final class HttpJson {
 
     private static HttpRequest buildRequest(String url, @Nullable String bearerToken, @Nullable String jsonBody,
                                             int timeoutSeconds, @Nullable String internalToken) {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+        URI uri = URI.create(url);
+        if (!isAllowedTransport(uri)) {
+            throw new IllegalArgumentException("API endpoint must use HTTPS (plain HTTP is allowed only for loopback)");
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(Math.max(1, timeoutSeconds)))
                 .header("Accept", "application/json");
         if (bearerToken != null) {
@@ -89,6 +118,29 @@ public final class HttpJson {
         return builder.build();
     }
 
+    static boolean isAllowedTransport(URI uri) {
+        if (uri.getRawUserInfo() != null || uri.getHost() == null) {
+            return false;
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null) {
+            return false;
+        }
+        if ("https".equalsIgnoreCase(scheme)) {
+            return true;
+        }
+        if (!"http".equalsIgnoreCase(scheme)) {
+            return false;
+        }
+        String host = uri.getHost();
+        String normalized = host.startsWith("[") && host.endsWith("]")
+                ? host.substring(1, host.length() - 1)
+                : host;
+        return "localhost".equalsIgnoreCase(normalized)
+                || "127.0.0.1".equals(normalized)
+                || "::1".equals(normalized);
+    }
+
     private static Response send(HttpRequest request) {
         long start = System.nanoTime();
         try {
@@ -96,12 +148,13 @@ public final class HttpJson {
                     .send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             long durationMs = (System.nanoTime() - start) / 1_000_000L;
             String retryAfter = response.headers().firstValue("Retry-After").orElse("");
-            AuthLog.LOGGER.debug("[auth] HTTP POST {} -> {} in {} ms (retryAfter={})",
-                    request.uri(), response.statusCode(), durationMs, retryAfter);
+            AuthLog.LOGGER.debug("[auth] HTTP {} {} -> {} in {} ms (retryAfter={})",
+                    request.method(), request.uri(), response.statusCode(), durationMs, retryAfter);
             return new Response(response.statusCode(), response.body(), durationMs, retryAfter);
         } catch (IOException e) {
             long durationMs = (System.nanoTime() - start) / 1_000_000L;
-            AuthLog.LOGGER.debug("[auth] HTTP POST {} failed after {} ms: {}", request.uri(), durationMs, e.toString());
+            AuthLog.LOGGER.debug("[auth] HTTP {} {} failed after {} ms: {}",
+                    request.method(), request.uri(), durationMs, e.toString());
             return new Response(0, e.getClass().getSimpleName() + ": " + e.getMessage(), durationMs, "");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -116,7 +169,8 @@ public final class HttpJson {
                 if (httpClient == null) {
                     httpClient = HttpClient.newBuilder()
                             .connectTimeout(Duration.ofSeconds(10))
-                            .followRedirects(HttpClient.Redirect.NORMAL)
+                            // Never resend credentials bodies or custom secret headers to a redirect target.
+                            .followRedirects(HttpClient.Redirect.NEVER)
                             .build();
                 }
                 client = httpClient;

@@ -32,5 +32,16 @@ class TelegramLinkTest {
         assertNull(TelegramLink.startPayload("not a link"));
         assertNull(TelegramLink.appLink("not a link"));
         assertNull(TelegramLink.manualCommand("https://t.me/staging_undermine_bot"));
+        assertNull(TelegramLink.appLink("http://t.me/staging_undermine_bot?start=link_abc"));
+        assertNull(TelegramLink.appLink("https://evil.example/staging_undermine_bot?start=link_abc"));
+        assertNull(TelegramLink.safeWebLink("file:///etc/passwd"));
+        assertNull(TelegramLink.safeWebLink("javascript:alert(1)"));
+    }
+
+    @Test
+    void encodesStartPayloadInAppLink() {
+        assertEquals(
+                "tg://resolve?domain=staging_undermine_bot&start=a%26b%3Dc",
+                TelegramLink.appLink("https://t.me/staging_undermine_bot?start=a%26b%3Dc"));
     }
 }

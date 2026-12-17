@@ -3,8 +3,10 @@ package ru.undermine.authmod.server;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -17,6 +19,8 @@ import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.ServerChatEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 import ru.undermine.authmod.AuthMod;
@@ -34,6 +38,8 @@ import ru.undermine.authmod.net.ChatChannelPayload;
 @EventBusSubscriber(modid = AuthMod.MODID)
 public final class ChatChannelService {
     private static final int MAX_MESSAGE_LENGTH = 256;
+    private static final long CHANNEL_COOLDOWN_MILLIS = 500L;
+    private static final Map<UUID, Long> LAST_CHANNEL_MESSAGE = new ConcurrentHashMap<>();
     private static UUID lastAdminRequester;
 
     private ChatChannelService() {
@@ -53,14 +59,14 @@ public final class ChatChannelService {
             return;
         }
         ChatChannel channel = ChatChannel.byId(payload.channel());
-        if (channel == null) {
+        // Global chat must go through vanilla ServerChatEvent so moderation and reporting still apply.
+        if (channel == null || channel == ChatChannel.GLOBAL) {
             return;
         }
         if (AuthServerConfig.ENABLED.get() && !AuthState.isAuthenticated(player.getUUID())) {
             player.sendSystemMessage(Component.translatable("authmod.chat.auth_required"));
             return;
         }
-
         String message = payload.message() == null ? "" : payload.message()
                 .replace('\n', ' ')
                 .replace('\r', ' ')
@@ -71,6 +77,9 @@ public final class ChatChannelService {
         if (message.length() > MAX_MESSAGE_LENGTH) {
             message = message.substring(0, MAX_MESSAGE_LENGTH);
         }
+        if (!cooldownDue(player.getUUID())) {
+            return;
+        }
 
         Component line = format(player, channel, message);
         switch (channel) {
@@ -79,6 +88,33 @@ public final class ChatChannelService {
             case COUNTRY -> broadcastCountry(player, line);
             case ADMIN -> broadcastAdmin(player, line);
         }
+    }
+
+    @SubscribeEvent
+    static void onLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            UUID playerId = player.getUUID();
+            LAST_CHANNEL_MESSAGE.remove(playerId);
+            if (playerId.equals(lastAdminRequester)) {
+                lastAdminRequester = null;
+            }
+        }
+    }
+
+    @SubscribeEvent
+    static void onServerStopped(ServerStoppedEvent event) {
+        LAST_CHANNEL_MESSAGE.clear();
+        lastAdminRequester = null;
+    }
+
+    private static boolean cooldownDue(UUID playerId) {
+        long now = System.currentTimeMillis();
+        Long last = LAST_CHANNEL_MESSAGE.get(playerId);
+        if (last != null && now - last < CHANNEL_COOLDOWN_MILLIS) {
+            return false;
+        }
+        LAST_CHANNEL_MESSAGE.put(playerId, now);
+        return true;
     }
 
     private static void broadcast(ServerPlayer sender, Component line) {

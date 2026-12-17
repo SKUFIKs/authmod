@@ -32,6 +32,10 @@ public final class AuthConfig {
             .comment("Telegram resend endpoint, appended to the API base URL")
             .define("telegramResendEndpoint", "/api/v1.0/auth/telegram/resend");
 
+    public static final ModConfigSpec.ConfigValue<String> SERVER_ASSERTION_ENDPOINT = BUILDER
+            .comment("Endpoint that exchanges a server challenge for a server-scoped proof; appended to the API base URL")
+            .define("serverAssertionEndpoint", "/api/v1.0/auth/server-assertion");
+
     public static final ModConfigSpec.IntValue HTTP_TIMEOUT_SECONDS = BUILDER
             .comment("Timeout for API requests")
             .defineInRange("httpTimeoutSeconds", 15, 1, 120);
@@ -57,8 +61,12 @@ public final class AuthConfig {
             .define("notifyOnJoin", true);
 
     public static final ModConfigSpec.BooleanValue SEND_TOKEN_TO_SERVERS = BUILDER
-            .comment("Send the bearer token to servers during the encrypted configuration handshake")
+            .comment("Send server-scoped proof (or a legacy bearer token when explicitly allowed) during the encrypted handshake")
             .define("sendTokenToServers", true);
+
+    public static final ModConfigSpec.BooleanValue ALLOW_LEGACY_BEARER_HANDSHAKE = BUILDER
+            .comment("Allow sending the raw bearer token to old servers that do not provide a signed server challenge (insecure)")
+            .define("allowLegacyBearerHandshake", false);
 
     public static final ModConfigSpec SPEC = BUILDER.build();
 

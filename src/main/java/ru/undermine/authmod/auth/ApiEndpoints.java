@@ -45,6 +45,18 @@ public final class ApiEndpoints {
         return AuthConfig.TELEGRAM_RESEND_ENDPOINT.get().trim();
     }
 
+    public static String serverAssertionEndpoint() {
+        String fromLauncher = System.getenv("UNDERMINE_SERVER_ASSERTION_ENDPOINT");
+        if (fromLauncher != null && !fromLauncher.isBlank()) {
+            return fromLauncher.trim();
+        }
+        return AuthConfig.SERVER_ASSERTION_ENDPOINT.get().trim();
+    }
+
+    public static String serverAuthKeysUrl(String baseUrl, String serverId) {
+        return join(baseUrl, "/api/v1.0/servers/" + serverId + "/auth-keys");
+    }
+
     public static int timeoutSeconds() {
         return AuthConfig.HTTP_TIMEOUT_SECONDS.get();
     }

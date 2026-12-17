@@ -53,4 +53,16 @@ class TokenValidatorTest {
 
         assertEquals(TokenValidator.Outcome.ERROR, result.outcome());
     }
+
+    @Test
+    void neverAcceptsValidTrueOnErrorOrRejectionStatus() {
+        assertEquals(TokenValidator.Outcome.ERROR,
+                TokenValidator.parse(500, "{\"valid\":true,\"message\":\"proxy error\"}").outcome());
+        assertEquals(TokenValidator.Outcome.ERROR,
+                TokenValidator.parse(429, "{\"valid\":true}").outcome());
+        assertEquals(TokenValidator.Outcome.INVALID,
+                TokenValidator.parse(401, "{\"valid\":true}").outcome());
+        assertEquals(TokenValidator.Outcome.INVALID,
+                TokenValidator.parse(403, "{\"valid\":true}").outcome());
+    }
 }

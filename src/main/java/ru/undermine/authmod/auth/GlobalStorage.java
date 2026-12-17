@@ -70,7 +70,12 @@ public final class GlobalStorage {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         try {
             if (os.contains("win")) {
-                String output = command("reg", "query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid");
+                String systemRoot = System.getenv("SystemRoot");
+                Path regPath = systemRoot == null || systemRoot.isBlank()
+                        ? null
+                        : Path.of(systemRoot, "System32", "reg.exe");
+                String reg = regPath != null && Files.isRegularFile(regPath) ? regPath.toString() : "reg";
+                String output = command(reg, "query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid");
                 if (output != null) {
                     for (String line : output.split("\\R")) {
                         if (line.toLowerCase(Locale.ROOT).contains("machineguid")) {
@@ -83,7 +88,9 @@ public final class GlobalStorage {
                     }
                 }
             } else if (os.contains("mac")) {
-                String output = command("ioreg", "-rd1", "-c", "IOPlatformExpertDevice");
+                Path ioregPath = Path.of("/usr/sbin/ioreg");
+                String ioreg = Files.isRegularFile(ioregPath) ? ioregPath.toString() : "ioreg";
+                String output = command(ioreg, "-rd1", "-c", "IOPlatformExpertDevice");
                 if (output != null) {
                     for (String line : output.split("\\R")) {
                         if (line.contains("IOPlatformUUID")) {
