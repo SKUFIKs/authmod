@@ -51,6 +51,50 @@ jobs:
         uses: github/codeql-action/analyze@v3
         with:
           category: /language:java-kotlin
+          # Uploading requires code scanning to be enabled for the repository
+          # (free for public repos, GitHub Advanced Security for private ones).
+          # The analysis itself always runs and the SARIF is kept as an artifact.
+          upload: never
+          output: codeql-results
+
+      - name: Summarize CodeQL findings
+        if: always()
+        run: |
+          SARIF="$(find codeql-results -name '*.sarif' | head -n 1 || true)"
+          if [ -n "${SARIF}" ] && command -v jq >/dev/null 2>&1; then
+            {
+              echo "### CodeQL"
+              echo ""
+              echo "Results: $(jq '[.runs[].results[]] | length' "${SARIF}")"
+              echo "Artifact: \`codeql-sarif\`"
+              if [ "${CODEQL_UPLOAD_ENABLED}" != "true" ]; then
+                echo ""
+                echo "Code scanning upload is disabled. Enable code scanning and set the"
+                echo "\`CODEQL_UPLOAD\` repository variable to \`true\` to publish alerts."
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+        env:
+          CODEQL_UPLOAD_ENABLED: ${{ vars.CODEQL_UPLOAD }}
+
+      - name: Upload CodeQL SARIF
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeql-sarif
+          path: codeql-results
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload to GitHub code scanning (optional)
+        if: >-
+          vars.CODEQL_UPLOAD == 'true' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: codeql-results
+          category: /language:java-kotlin
 
   secrets:
     name: Secret scan
@@ -71,7 +115,9 @@ jobs:
 
   dependencies:
     name: Dependency review
-    if: github.event_name == 'pull_request'
+    # Requires GitHub Advanced Security for private repositories.
+    # Enable with the repository variable DEPENDENCY_REVIEW=true.
+    if: github.event_name == 'pull_request' && vars.DEPENDENCY_REVIEW == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

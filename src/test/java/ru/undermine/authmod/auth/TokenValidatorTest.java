@@ -19,11 +19,12 @@ class TokenValidatorTest {
     @Test
     void parsesRejectedToken() {
         TokenValidator.Result result = TokenValidator.parse(401, """
-                {"valid":false,"message":"Invalid or expired token"}
+                {"valid":false,"message":"Invalid or expired token","request_id":"req-123"}
                 """);
 
         assertEquals(TokenValidator.Outcome.INVALID, result.outcome());
         assertEquals("Invalid or expired token", result.message());
+        assertEquals("req-123", result.requestId());
     }
 
     @Test
@@ -51,5 +52,17 @@ class TokenValidatorTest {
         TokenValidator.Result result = TokenValidator.parse(500, "Internal Server Error");
 
         assertEquals(TokenValidator.Outcome.ERROR, result.outcome());
+    }
+
+    @Test
+    void neverAcceptsValidTrueOnErrorOrRejectionStatus() {
+        assertEquals(TokenValidator.Outcome.ERROR,
+                TokenValidator.parse(500, "{\"valid\":true,\"message\":\"proxy error\"}").outcome());
+        assertEquals(TokenValidator.Outcome.ERROR,
+                TokenValidator.parse(429, "{\"valid\":true}").outcome());
+        assertEquals(TokenValidator.Outcome.INVALID,
+                TokenValidator.parse(401, "{\"valid\":true}").outcome());
+        assertEquals(TokenValidator.Outcome.INVALID,
+                TokenValidator.parse(403, "{\"valid\":true}").outcome());
     }
 }

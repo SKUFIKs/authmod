@@ -49,11 +49,14 @@ description='''
 UnderMine authentication for NeoForge 1.21.1.
 
 Reads the bearer token issued by the UnderMine API (from the launcher, environment or the
-in-game login screen), validates it against POST /api/v1.0/validate-token and requires it
-during the configuration phase before a player may join a server. The token is encrypted
-with an ephemeral X25519 + AES-256-GCM handshake, so it is never sent in plain text.
+in-game login screen) and keeps it on the client/API boundary. During the configuration
+phase the server proves its Ed25519 identity; the client exchanges that signed challenge
+for a short-lived server-scoped proof and sends only the encrypted proof to the game
+server. The proof is validated through the API and is never the reusable user bearer token.
 Players without a valid token join in a restricted limbo mode and authenticate with
-/log or /reg; the client talks to the API directly, so passwords never reach the server.
+/login or /register (Telegram confirmation is supported); the client talks to the API
+directly, so passwords never reach the server. The mod also adds local/country/admin
+chat channels and optional server-side chat reporting.
 '''
 
 # The [[mixins]] block allows you to declare your mixin config to FML so that it gets loaded.
@@ -76,7 +79,7 @@ Players without a valid token join in a restricted limbo mode and authenticate w
     # Optional field describing why the dependency is required or why it is incompatible
     # reason="..."
     # The version range of the dependency
-    versionRange="[${neo_version},)" #mandatory
+    versionRange="${neo_version_range}" #mandatory
     # An ordering relationship for the dependency.
     # BEFORE - This mod is loaded BEFORE the dependency
     # AFTER - This mod is loaded AFTER the dependency

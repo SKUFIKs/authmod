@@ -10,13 +10,21 @@
 | Проверка в GitHub | Workflow / job | Что ловит |
 |---|---|---|
 | `Build & unit tests` | `CI` → `build` | Ошибки компиляции, падение unit-тестов, отсутствие классов/ресурсов в jar |
+| `NeoForge 21.1.x compatibility` | `CI` → `compatibility` | Сборка/тесты против минимальной версии 21.1.1 |
 | `Server smoke test` | `CI` → `smoke` | Мод не загружается на выделенном сервере / сервер не стартует |
 | `Gradle wrapper validation` | `CI` → `wrapper` | Подменённый `gradle-wrapper.jar` |
-| `CodeQL analysis` | `Security` → `codeql` | Потенциальные уязвимости в Java-коде (SAST) |
+| `CodeQL analysis` | `Security` → `codeql` | Потенциальные уязвимости в Java-коде (SAST); SARIF-отчёт в артефакте |
 | `Secret scan` | `Security` → `secrets` | Случайно закоммиченные токены, ключи, пароли |
-| `Dependency review` | `Security` → `dependencies` | Новые уязвимые зависимости в PR (только для pull request) |
+| `Dependency review` | `Security` → `dependencies` | Новые уязвимые зависимости в PR (опционально, требует GHAS для приватного репозитория) |
 
 После первого прогона workflow'ов эти имена появятся в списке доступных проверок.
+
+> **CodeQL и Code scanning.** Анализ CodeQL выполняется всегда и сохраняет SARIF в
+> артефакт `codeql-sarif`, поэтому job не падает, даже если Code scanning в репозитории
+> не включён. Чтобы загружать результаты в Security tab, включите code scanning
+> (бесплатно для публичных репозиториев; для приватных нужен GitHub Advanced Security)
+> и задайте repository variable `CODEQL_UPLOAD=true`. Для `Dependency review` на
+> приватном репозитории аналогично нужен GHAS и переменная `DEPENDENCY_REVIEW=true`.
 
 ## Настройка Ruleset для `main`
 
@@ -31,7 +39,10 @@ GitHub → **Settings → Rules → Rulesets → New branch ruleset**.
    - ✅ Require conversation resolution before merging.
 4. **Require status checks to pass before merging**:
    - ✅ Require branches to be up to date before merging;
-   - выбрать проверки из таблицы выше.
+   - выбрать проверки `Build & unit tests`, `NeoForge 21.1.x compatibility`,
+     `Server smoke test`, `Gradle wrapper validation`, `CodeQL analysis`, `Secret scan`;
+   - `Dependency review` добавляйте только если включён GHAS и переменная
+     `DEPENDENCY_REVIEW=true`.
 5. **Block force pushes** — включить.
 6. **Restrict deletions** — включить.
 7. **Require linear history** — по желанию (запрещает merge-коммиты).
@@ -109,18 +120,27 @@ Settings → Rules → New tag ruleset → pattern `v*`:
 ### CodeQL
 
 Анализ `security-and-quality` для Java. Сборка выполняется вручную
-(`compileJava`), поэтому NeoForge-проект корректно индексируется.
+(`compileJava`), поэтому NeoForge-проект корректно индексируется. SARIF всегда
+сохраняется в артефакте `codeql-sarif`. Загрузка в Security tab — опционально:
+
+- публичный репозиторий: Settings → Code security → Code scanning → включить,
+  затем Settings → Secrets and variables → Actions → Variables → `CODEQL_UPLOAD=true`;
+- приватный репозиторий: требуется GitHub Advanced Security; без него оставьте
+  upload выключенным и смотрите SARIF в артефакте.
 
 ### Secret scan
 
-gitleaks сканирует всю историю (`fetch-depth: 0`). Он не заменяет GitHub Push Protection,
-но ловит то, что уже попало в коммиты.
+gitleaks сканирует всю историю (`fetch-depth: 0`). Он работает и в приватных
+репозиториях без GHAS. Встроенные GitHub Secret scanning и Push protection для
+приватных репозиториев требуют Advanced Security, но gitleaks остаётся страховкой
+на уровне CI.
 
 ### Dependency review
 
 Проверяет изменения зависимостей в pull request и падает при high/critical уязвимостях.
 Для Gradle-зависимостей GitHub может показывать не всё; поэтому дополнительно включены
-Dependabot alerts.
+Dependabot alerts. Job включается repository variable `DEPENDENCY_REVIEW=true` и
+требует GitHub Advanced Security для приватного репозитория.
 
 ## Дополнительные проверки (по желанию)
 

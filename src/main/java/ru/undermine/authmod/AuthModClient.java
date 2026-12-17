@@ -2,7 +2,6 @@ package ru.undermine.authmod;
 
 import javax.annotation.Nullable;
 
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.PauseScreen;
@@ -10,7 +9,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -25,10 +23,16 @@ import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 
 import ru.undermine.authmod.auth.AuthConfig;
+import ru.undermine.authmod.auth.AuthLog;
+import ru.undermine.authmod.auth.ApiEndpoints;
 import ru.undermine.authmod.auth.AuthGuard;
+import ru.undermine.authmod.auth.DeviceIdProvider;
+import ru.undermine.authmod.auth.MessageConfig;
 import ru.undermine.authmod.auth.TokenInfo;
 import ru.undermine.authmod.auth.TokenValidator;
+import ru.undermine.authmod.client.AccountHints;
 import ru.undermine.authmod.client.AuthCommands;
+import ru.undermine.authmod.client.ChatChannelCommands;
 import ru.undermine.authmod.client.gui.AuthScreen;
 import ru.undermine.authmod.net.ClientAuth;
 
@@ -46,20 +50,40 @@ public class AuthModClient {
 
     @SubscribeEvent
     static void onClientSetup(FMLClientSetupEvent event) {
+        DeviceIdProvider.Info device = DeviceIdProvider.info();
+        int knownAccounts = AccountHints.count();
+        AuthLog.LOGGER.info("[auth] Client start: api={}, device={} ({})",
+                ApiEndpoints.baseUrl(), AuthLog.mask(device.id()), device.source());
+        AuthLog.LOGGER.info("[auth] Known accounts on this device: {}", knownAccounts);
+        if (knownAccounts > 2) {
+            AuthLog.LOGGER.info("[auth] Note: the API's default limit is 2 accounts per device; "
+                    + "{} accounts were seen on this device", knownAccounts);
+        }
+
         AuthGuard.Check check = AuthGuard.check();
-        if (!check.ok() || check.found() == null || check.info() == null) {
-            AuthMod.LOGGER.info("No usable bearer token from the launcher");
+        if (!check.ok()) {
+            if (check.found() == null) {
+                AuthLog.LOGGER.info("[auth] No token available (normal for a manual/Prism launch). "
+                        + "Use /log <password> or /reg <password> <password>");
+            } else {
+                AuthLog.LOGGER.warn("[auth] Local token check failed: {}", check.failure().getString());
+            }
             return;
         }
+        if (check.found() == null || check.info() == null) {
+            AuthLog.LOGGER.info("[auth] No token available. In-game commands: /log <password> or /reg <password> <password>");
+            return;
+        }
+
         TokenInfo info = check.info();
-        AuthMod.LOGGER.info("Bearer token found in the {} (player: {}, role: {}, valid until: {})",
-                check.found().source(), info.name(), info.role(), info.formattedExpiry());
+        AuthLog.LOGGER.info("[auth] Token: source={}, {}", check.found().source(), AuthLog.tokenSummary(info));
     }
 
     @SubscribeEvent
     static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
         // Singleplayer and the LAN host must never be locked out by the client-side checks.
         if (Minecraft.getInstance().hasSingleplayerServer()) {
+            AuthLog.LOGGER.debug("[auth] Singleplayer/integrated server: client-side auth checks skipped");
             return;
         }
 
@@ -68,6 +92,7 @@ public class AuthModClient {
         // The server mod asked for and validated the token during the configuration phase;
         // it is the authority for this session.
         if (ClientAuth.handshakeCompleted()) {
+            AuthLog.LOGGER.info("[auth] Server validated the token during configuration; client-side re-check skipped");
             if (check.ok() && check.info() != null && AuthConfig.NOTIFY_ON_JOIN.get()) {
                 notifyJoin(check.info());
             }
@@ -75,18 +100,21 @@ public class AuthModClient {
         }
 
         if (!check.ok()) {
-            AuthMod.LOGGER.warn("Joining rejected: token check failed locally, disconnecting");
+            AuthLog.LOGGER.warn("[auth] Joining rejected by local token check: {}", check.failure().getString());
             event.getConnection().disconnect(check.failure());
             return;
         }
         if (check.found() == null) {
+            AuthLog.LOGGER.info("[auth] No token and requireToken=false; joining without client-side auth");
             return; // no token available and requireToken=false
         }
+        AuthLog.LOGGER.debug("[auth] Validating token against API on join: source={}", check.found().source());
         scheduleRemoteValidation(event.getConnection(), check);
     }
 
     @SubscribeEvent
     static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        AuthLog.LOGGER.debug("[auth] Logged out; resetting client auth session");
         ClientAuth.reset();
     }
 
@@ -97,6 +125,7 @@ public class AuthModClient {
     @SubscribeEvent
     static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         AuthCommands.register(event.getDispatcher());
+        ChatChannelCommands.register(event.getDispatcher());
     }
 
     /**
@@ -124,9 +153,9 @@ public class AuthModClient {
         TokenValidator.validateAsync(info.token()).whenComplete((result, error) ->
                 Minecraft.getInstance().execute(() -> {
                     if (error != null) {
-                        AuthMod.LOGGER.error("Token validation failed unexpectedly", error);
+                        AuthLog.LOGGER.error("[auth] Token validation failed unexpectedly", error);
                         onValidationFinished(connection, new TokenValidator.Result(
-                                TokenValidator.Outcome.ERROR, String.valueOf(error), ""), check);
+                                TokenValidator.Outcome.ERROR, String.valueOf(error), "", ""), check);
                         return;
                     }
                     onValidationFinished(connection, result, check);
@@ -140,20 +169,20 @@ public class AuthModClient {
 
         switch (result.outcome()) {
             case INVALID -> {
-                AuthMod.LOGGER.warn("The API rejected the bearer token: {}", detail);
+                AuthLog.LOGGER.warn("[auth] The API rejected the bearer token: {}", detail);
                 if (AuthConfig.DISCONNECT_WHEN_INVALID.get()) {
-                    disconnect(connection, Component.translatable("message.authmod.token_invalid", detail));
+                    disconnect(connection, MessageConfig.client("tokenInvalid", "message.authmod.token_invalid", MessageConfig.Kind.ERROR));
                 }
             }
             case ERROR -> {
-                AuthMod.LOGGER.warn("The token could not be validated: {}", result.message());
+                AuthLog.LOGGER.warn("[auth] The token could not be validated: {}", result.message());
                 if (AuthConfig.DISCONNECT_ON_VALIDATION_ERROR.get()) {
-                    disconnect(connection, Component.translatable("message.authmod.validation_unavailable", result.message()));
+                    disconnect(connection, MessageConfig.client("validationUnavailable", "message.authmod.validation_unavailable", MessageConfig.Kind.WARNING));
                 }
             }
             case VALID -> {
                 TokenInfo info = check.info();
-                AuthMod.LOGGER.info("The API accepted the bearer token for {}", info == null ? null : info.name());
+                AuthLog.LOGGER.info("[auth] The API accepted the bearer token for {}", info == null ? null : info.name());
                 if (AuthConfig.NOTIFY_ON_JOIN.get() && info != null) {
                     notifyJoin(info);
                 }
@@ -166,15 +195,17 @@ public class AuthModClient {
         if (minecraft.gui == null || minecraft.player == null) {
             return;
         }
-        minecraft.gui.getChat().addMessage(joinMessage(info).withStyle(ChatFormatting.GREEN));
+        minecraft.gui.getChat().addMessage(joinMessage(info));
     }
 
-    private static MutableComponent joinMessage(TokenInfo info) {
+    private static Component joinMessage(TokenInfo info) {
         String name = info.name() == null ? "?" : info.name();
         if (info.hasExpiry()) {
-            return Component.translatable("message.authmod.join_validated", name, info.formattedExpiry());
+            return MessageConfig.client("joinValidated", "message.authmod.join_validated",
+                MessageConfig.Kind.SUCCESS, name, info.formattedExpiry());
         }
-        return Component.translatable("message.authmod.join_validated_no_expiry", name);
+        return MessageConfig.client("joinValidatedNoExpiry", "message.authmod.join_validated_no_expiry",
+                MessageConfig.Kind.SUCCESS, name);
     }
 
     private static void disconnect(@Nullable Connection connection, Component reason) {

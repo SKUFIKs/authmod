@@ -3,7 +3,6 @@ package ru.undermine.authmod.auth;
 import javax.annotation.Nullable;
 
 import net.minecraft.network.chat.Component;
-import ru.undermine.authmod.AuthMod;
 
 /**
  * Combined "is this session allowed to join" check:
@@ -27,9 +26,10 @@ public final class AuthGuard {
         LauncherTokenProvider.Found found = LauncherTokenProvider.find().orElse(null);
         if (found == null) {
             if (AuthConfig.REQUIRE_TOKEN.get()) {
-                return new Check(Component.translatable("message.authmod.no_token"), null, null);
+                return new Check(MessageConfig.client("noToken", "message.authmod.no_token",
+                        MessageConfig.Kind.ERROR), null, null);
             }
-            AuthMod.LOGGER.debug("No bearer token provided by the launcher, continuing (requireToken=false)");
+            AuthLog.LOGGER.debug("[auth] No token provided, continuing (requireToken=false)");
             return new Check(null, null, null);
         }
 
@@ -37,19 +37,21 @@ public final class AuthGuard {
         try {
             info = JwtDecoder.decode(found.token(), found.source());
         } catch (IllegalArgumentException e) {
-            AuthMod.LOGGER.warn("Bearer token from {} is malformed: {}", found.source(), e.getMessage());
+            AuthLog.LOGGER.warn("[auth] Token from {} is malformed: {}", found.source(), e.getMessage());
             if (AuthConfig.REQUIRE_TOKEN.get()) {
-                return new Check(Component.translatable("message.authmod.token_malformed"), found, null);
+                return new Check(MessageConfig.client("tokenMalformed", "message.authmod.token_malformed",
+                        MessageConfig.Kind.ERROR), found, null);
             }
             return new Check(null, found, null);
         }
 
         if (info.isExpired(java.time.Instant.now().getEpochSecond())) {
             if (AuthConfig.KICK_ON_EXPIRED_TOKEN.get()) {
-                AuthMod.LOGGER.warn("Bearer token from {} expired at {}", found.source(), info.formattedExpiry());
-                return new Check(Component.translatable("message.authmod.token_expired", info.formattedExpiry()), found, info);
+                AuthLog.LOGGER.warn("[auth] Token from {} expired at {}", found.source(), info.formattedExpiry());
+                return new Check(MessageConfig.client("tokenExpired", "message.authmod.token_expired",
+                        MessageConfig.Kind.WARNING, info.formattedExpiry()), found, info);
             }
-            AuthMod.LOGGER.debug("Bearer token is expired but kickOnExpiredToken is disabled");
+            AuthLog.LOGGER.debug("[auth] Bearer token is expired but kickOnExpiredToken is disabled");
         }
 
         return new Check(null, found, info);

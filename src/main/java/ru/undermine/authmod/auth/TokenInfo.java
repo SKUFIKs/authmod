@@ -20,7 +20,8 @@ public record TokenInfo(
         long expiresAtEpochSeconds) {
 
     public boolean hasExpiry() {
-        return expiresAtEpochSeconds > 0;
+        // -1 means the exp claim is absent; exp=0 is a real (already expired) timestamp.
+        return expiresAtEpochSeconds >= 0;
     }
 
     public boolean isExpired(long nowEpochSeconds) {

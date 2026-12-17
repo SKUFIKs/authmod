@@ -4,7 +4,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -28,11 +27,16 @@ import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 import ru.undermine.authmod.AuthMod;
+import ru.undermine.authmod.auth.AuthLog;
 import ru.undermine.authmod.auth.AuthServerConfig;
+import ru.undermine.authmod.auth.MessageConfig;
+import ru.undermine.authmod.auth.ServerIdentityProvider;
 import ru.undermine.authmod.net.ServerAuth;
 
 /**
@@ -49,22 +53,34 @@ public final class AuthEnforcement {
     }
 
     private static boolean restricted(Player player) {
-        return player instanceof ServerPlayer serverPlayer
-                && AuthServerConfig.ENABLED.get()
-                && (serverPlayer.server.isDedicatedServer()
-                    || AuthServerConfig.ENFORCE_ON_INTEGRATED_SERVER.get())
-                && !AuthState.isAuthenticated(serverPlayer.getUUID());
+        if (!(player instanceof ServerPlayer serverPlayer)
+                || !AuthServerConfig.ENABLED.get()
+                || AuthState.isAuthenticated(serverPlayer.getUUID())) {
+            return false;
+        }
+        if (serverPlayer.server.isDedicatedServer() || AuthServerConfig.ENFORCE_ON_INTEGRATED_SERVER.get()) {
+            return true;
+        }
+        // In singleplayer/LAN the local host stays unrestricted by default, but remote LAN guests do not.
+        return !serverPlayer.server.isSingleplayerOwner(serverPlayer.getGameProfile());
     }
 
     @SubscribeEvent
     static void onLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player && restricted(player)) {
             enterLimbo(player);
+            AuthLog.LOGGER.info("[auth] Player entered limbo: player={}, uuid={}, timeout={}s",
+                    player.getGameProfile().getName(), player.getUUID(),
+                    AuthServerConfig.AUTH_TIMEOUT_SECONDS.get());
+
             Component notice = AuthState.takeNotice(player.getUUID());
             if (notice != null) {
                 player.sendSystemMessage(notice);
+                // Do not send a second, generic reminder in the same tick.
+                AuthState.markReminder(player.getUUID());
+            } else {
+                sendReminder(player);
             }
-            sendReminder(player);
         }
     }
 
@@ -98,6 +114,19 @@ public final class AuthEnforcement {
     static void onServerStopped(ServerStoppedEvent event) {
         AuthState.clearAll();
         ServerAuth.clearAllSessions();
+    }
+
+    @SubscribeEvent
+    static void onServerStarting(ServerStartingEvent event) {
+        if (ServerIdentityProvider.isProofConfigured()) {
+            // Generate the Ed25519 key and log its public part at startup so it can be registered in the API.
+            ServerIdentityProvider.getIfConfigured();
+        }
+    }
+
+    @SubscribeEvent
+    static void onServerTick(ServerTickEvent.Post event) {
+        ServerAuth.serverTick(event.getServer());
     }
 
     @SubscribeEvent
@@ -144,12 +173,12 @@ public final class AuthEnforcement {
             return;
         }
 
-        event.setCanceled(true);
         Player player = event.getPlayer();
         if (!READDING.add(player.getUUID())) {
             // Already restoring a stack: allow the overflow drop to avoid an infinite loop.
             return;
         }
+        event.setCanceled(true);
         try {
             ItemStack stack = event.getEntity().getItem().copy();
             if (!player.getInventory().add(stack)) {
@@ -267,10 +296,11 @@ public final class AuthEnforcement {
             return false;
         }
 
-        AuthMod.LOGGER.info("Player {} disconnected: authentication timeout ({} s)",
-                player.getGameProfile().getName(), timeoutSeconds);
+        AuthLog.LOGGER.info("[auth] Player disconnected: authentication timeout ({} s), player={}",
+                timeoutSeconds, player.getGameProfile().getName());
         AuthState.clear(player.getUUID());
-        player.connection.disconnect(Component.translatable("message.authmod.auth_timeout", timeoutSeconds));
+        player.connection.disconnect(MessageConfig.server("timeout", "message.authmod.auth_timeout",
+                MessageConfig.Kind.ERROR, timeoutSeconds));
         return true;
     }
 
@@ -285,11 +315,11 @@ public final class AuthEnforcement {
             return;
         }
 
-        String key = AuthState.hasAccountHint(player.getUUID())
-                ? "authmod.auth.countdown.login"
-                : "authmod.auth.countdown.register";
-        ChatFormatting color = remaining <= 10 ? ChatFormatting.RED : ChatFormatting.YELLOW;
-        player.displayClientMessage(Component.translatable(key, remaining).withStyle(color), true);
+        boolean known = AuthState.hasAccountHint(player.getUUID());
+        String key = known ? "countdownLogin" : "countdownRegister";
+        String translation = known ? "authmod.auth.countdown.login" : "authmod.auth.countdown.register";
+        MessageConfig.Kind kind = remaining <= 10 ? MessageConfig.Kind.ERROR : MessageConfig.Kind.INFO;
+        player.displayClientMessage(MessageConfig.server(key, translation, kind, remaining), true);
     }
 
     private static void freeze(ServerPlayer player) {
@@ -316,34 +346,38 @@ public final class AuthEnforcement {
     }
 
     private static void sendReminder(ServerPlayer player) {
+        AuthState.markReminder(player.getUUID());
         boolean known = AuthState.hasAccountHint(player.getUUID());
-        String chatKey = known ? "authmod.auth.reminder.chat.login" : "authmod.auth.reminder.chat.register";
-        String barKey = known ? "authmod.auth.reminder.actionbar.login" : "authmod.auth.reminder.actionbar.register";
-        String suggestion = known ? "/log " : "/reg ";
+        String chatKey = known ? "loginReminder" : "registerReminder";
+        String chatTranslation = known
+                ? "authmod.auth.reminder.chat.login"
+                : "authmod.auth.reminder.chat.register";
+        String barKey = known ? "actionBarLogin" : "actionBarRegister";
+        String barTranslation = known
+                ? "authmod.auth.reminder.actionbar.login"
+                : "authmod.auth.reminder.actionbar.register";
+        String suggestion = known ? "/login " : "/register ";
 
         long remaining = AuthState.remainingSeconds(player.getUUID());
         int timeoutSeconds = AuthServerConfig.AUTH_TIMEOUT_SECONDS.get();
+        MessageConfig.Kind kind = timeoutSeconds > 0 && remaining >= 0 && remaining <= 10
+                ? MessageConfig.Kind.ERROR
+                : MessageConfig.Kind.INFO;
 
-        MutableComponent chat = Component.translatable(chatKey);
+        MutableComponent chat = MessageConfig.server(chatKey, chatTranslation, kind).copy();
         if (timeoutSeconds > 0 && remaining >= 0) {
             chat.append(Component.literal(" "))
-                    .append(Component.translatable("authmod.auth.reminder.time", remaining));
+                    .append(MessageConfig.server("reminderTime", "authmod.auth.reminder.time", kind, remaining));
         }
 
-        ChatFormatting color = timeoutSeconds > 0 && remaining >= 0 && remaining <= 10
-                ? ChatFormatting.RED
-                : ChatFormatting.YELLOW;
-        chat.withStyle(color)
-                .withStyle(style -> style.withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, suggestion)));
-
+        chat.withStyle(style -> style.withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, suggestion)));
         player.sendSystemMessage(chat);
-        player.displayClientMessage(Component.translatable(barKey).withStyle(color), true);
+        player.displayClientMessage(MessageConfig.server(barKey, barTranslation, kind), true);
     }
 
     private static void sendBlocked(ServerPlayer player) {
         if (AuthState.blockedNoticeDue(player.getUUID())) {
-            player.displayClientMessage(Component.translatable("authmod.auth.blocked")
-                    .withStyle(ChatFormatting.RED), true);
+            player.displayClientMessage(MessageConfig.server("blocked", "authmod.auth.blocked", MessageConfig.Kind.ERROR), true);
         }
     }
 }

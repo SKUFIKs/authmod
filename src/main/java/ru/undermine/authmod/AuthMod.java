@@ -11,6 +11,7 @@ import net.neoforged.fml.config.ModConfig;
 
 import ru.undermine.authmod.auth.AuthConfig;
 import ru.undermine.authmod.auth.AuthServerConfig;
+import ru.undermine.authmod.auth.MessageConfig;
 import ru.undermine.authmod.net.AuthNetwork;
 
 /**
@@ -34,6 +35,7 @@ public class AuthMod {
     public AuthMod(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerConfig(ModConfig.Type.CLIENT, AuthConfig.SPEC);
         modContainer.registerConfig(ModConfig.Type.SERVER, AuthServerConfig.SPEC);
+        MessageConfig.ensureFile();
 
         modEventBus.addListener(AuthNetwork::registerPayloads);
         modEventBus.addListener(AuthNetwork::registerConfigurationTasks);

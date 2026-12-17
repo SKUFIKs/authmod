@@ -27,20 +27,29 @@ import javax.annotation.Nullable;
  * AES-256-GCM (HKDF-SHA256 for key derivation). The token therefore never travels over the
  * game connection in plain text.
  *
- * <p>This protects against passive traffic capture. Minecraft's offline-mode protocol has no
- * authenticated server identity, so an active man-in-the-middle is out of scope (such a server
- * could also simply ask for the password).
+ * <p>This protects against passive traffic capture. Protocol v3 additionally authenticates
+ * the server through an Ed25519-signed challenge and never sends the user's bearer token
+ * to the game server. The legacy v2 bearer handshake is disabled by default on clients.
  */
 public final class AuthCrypto {
-    public static final int PROTOCOL_VERSION = 2;
+    public static final int LEGACY_PROTOCOL_VERSION = 2;
+    public static final int PROTOCOL_VERSION = 3;
+    public static final int RAW_KEY_LENGTH = 32;
 
-    public static final int NONCE_LENGTH = 16;
+    public static final int NONCE_LENGTH = 32;
     public static final int IV_LENGTH = 12;
     public static final int MAX_NONCE = 32;
     public static final int MAX_PUBLIC_KEY = 256;
+    public static final int MAX_SIGNATURE = 128;
     public static final int MAX_CIPHERTEXT = 16 * 1024;
 
     private static final int AES_KEY_BITS = 256;
+    private static final byte[] X25519_SPKI_PREFIX = new byte[] {
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00
+    };
+    private static final byte[] ED25519_SPKI_PREFIX = new byte[] {
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00
+    };
     private static final byte[] HKDF_INFO = "authmod/token/v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -68,15 +77,19 @@ public final class AuthCrypto {
     }
 
     /**
-     * Client side: encrypt the token (may be empty) for the server's ephemeral key.
+     * Client side: encrypt a credential (bearer token or server proof; may be empty)
+     * for the server's ephemeral key.
      */
     public static EncryptedToken encryptForServer(byte[] serverPublicKey, byte[] nonce, String token) throws GeneralSecurityException {
         KeyPair clientKeyPair = generateKeyPair();
         byte[] clientPublicKey = encodedPublicKey(clientKeyPair);
+        byte[] serverX509 = serverPublicKey.length == RAW_KEY_LENGTH
+                ? x509X25519FromRaw(serverPublicKey)
+                : serverPublicKey;
 
         SecretKey key = deriveKey(
                 clientKeyPair.getPrivate(), clientPublicKey,
-                serverPublicKey, serverPublicKey, nonce);
+                serverX509, serverX509, nonce);
 
         byte[] iv = randomBytes(IV_LENGTH);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -133,9 +146,12 @@ public final class AuthCrypto {
 
         try {
             byte[] serverPublicKey = encodedPublicKey(handshake.keyPair());
+            byte[] clientX509 = clientPublicKey.length == RAW_KEY_LENGTH
+                    ? x509X25519FromRaw(clientPublicKey)
+                    : clientPublicKey;
             SecretKey key = deriveKey(
                     handshake.keyPair().getPrivate(), serverPublicKey,
-                    clientPublicKey, serverPublicKey, handshake.nonce());
+                    clientX509, serverPublicKey, handshake.nonce());
 
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
@@ -208,6 +224,40 @@ public final class AuthCrypto {
         byte[] bytes = new byte[length];
         RANDOM.nextBytes(bytes);
         return bytes;
+    }
+
+    /** Base64url without padding, used in API requests and canonical server challenges. */
+    public static String base64Url(byte[] value) {
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(value);
+    }
+
+    /** Strips the X.509 SubjectPublicKeyInfo prefix from X25519/Ed25519 keys (or keeps a raw 32-byte key). */
+    public static byte[] rawPublicKey(byte[] encoded) {
+        if (encoded.length == RAW_KEY_LENGTH) {
+            return encoded.clone();
+        }
+        if (encoded.length == RAW_KEY_LENGTH + 12) {
+            return Arrays.copyOfRange(encoded, encoded.length - RAW_KEY_LENGTH, encoded.length);
+        }
+        throw new IllegalArgumentException("Unsupported public key encoding length: " + encoded.length);
+    }
+
+    public static byte[] x509X25519FromRaw(byte[] raw) {
+        return prefixRawKey(X25519_SPKI_PREFIX, raw);
+    }
+
+    public static byte[] x509Ed25519FromRaw(byte[] raw) {
+        return prefixRawKey(ED25519_SPKI_PREFIX, raw);
+    }
+
+    private static byte[] prefixRawKey(byte[] prefix, byte[] raw) {
+        if (raw == null || raw.length != RAW_KEY_LENGTH) {
+            throw new IllegalArgumentException("Raw public key must be 32 bytes");
+        }
+        byte[] encoded = new byte[prefix.length + raw.length];
+        System.arraycopy(prefix, 0, encoded, 0, prefix.length);
+        System.arraycopy(raw, 0, encoded, prefix.length, raw.length);
+        return encoded;
     }
 }
 

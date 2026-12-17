@@ -79,6 +79,14 @@ public final class AuthState {
     }
 
     /**
+     * Marks the periodic reminder as just shown, preventing the join tick from immediately
+     * sending a duplicate message.
+     */
+    public static void markReminder(UUID playerId) {
+        LAST_REMINDER.put(playerId, System.currentTimeMillis());
+    }
+
+    /**
      * @return seconds left, 0 when the deadline has passed, or -1 when no timer is running
      */
     public static long remainingSeconds(UUID playerId) {

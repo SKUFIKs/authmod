@@ -9,7 +9,7 @@ public final class AuthConfig {
     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
 
     public static final ModConfigSpec.ConfigValue<String> API_BASE_URL = BUILDER
-            .comment("Base URL of the UnderMine API (the launcher can override it through UNDERMINE_API_URL)")
+            .comment("Base URL of the authentication API (the launcher can override it through UNDERMINE_API_URL)")
             .define("apiBaseUrl", ApiEndpoints.DEFAULT_BASE_URL);
 
     public static final ModConfigSpec.ConfigValue<String> LOGIN_ENDPOINT = BUILDER
@@ -23,6 +23,18 @@ public final class AuthConfig {
     public static final ModConfigSpec.ConfigValue<String> VALIDATE_ENDPOINT = BUILDER
             .comment("Path of the validate-token endpoint, appended to the API base URL")
             .define("validateEndpoint", "/api/v1.0/validate-token");
+
+    public static final ModConfigSpec.ConfigValue<String> TELEGRAM_CONFIRM_ENDPOINT = BUILDER
+            .comment("Telegram confirmation endpoint, appended to the API base URL")
+            .define("telegramConfirmEndpoint", "/api/v1.0/auth/telegram/confirm");
+
+    public static final ModConfigSpec.ConfigValue<String> TELEGRAM_RESEND_ENDPOINT = BUILDER
+            .comment("Telegram resend endpoint, appended to the API base URL")
+            .define("telegramResendEndpoint", "/api/v1.0/auth/telegram/resend");
+
+    public static final ModConfigSpec.ConfigValue<String> SERVER_ASSERTION_ENDPOINT = BUILDER
+            .comment("Endpoint that exchanges a server challenge for a server-scoped proof; appended to the API base URL")
+            .define("serverAssertionEndpoint", "/api/v1.0/auth/server-assertion");
 
     public static final ModConfigSpec.IntValue HTTP_TIMEOUT_SECONDS = BUILDER
             .comment("Timeout for API requests")
@@ -49,8 +61,12 @@ public final class AuthConfig {
             .define("notifyOnJoin", true);
 
     public static final ModConfigSpec.BooleanValue SEND_TOKEN_TO_SERVERS = BUILDER
-            .comment("Send the bearer token to servers during the encrypted configuration handshake")
+            .comment("Send server-scoped proof (or a legacy bearer token when explicitly allowed) during the encrypted handshake")
             .define("sendTokenToServers", true);
+
+    public static final ModConfigSpec.BooleanValue ALLOW_LEGACY_BEARER_HANDSHAKE = BUILDER
+            .comment("Allow sending the raw bearer token to old servers that do not provide a signed server challenge (insecure)")
+            .define("allowLegacyBearerHandshake", false);
 
     public static final ModConfigSpec SPEC = BUILDER.build();
 

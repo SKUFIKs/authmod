@@ -9,10 +9,9 @@ import net.minecraft.resources.ResourceLocation;
 import ru.undermine.authmod.AuthMod;
 
 /**
- * Client -&gt; server: the bearer token encrypted with the server's ephemeral key
- * (ECDH X25519 + HKDF-SHA256 + AES-256-GCM). An empty token means the launcher did
- * not provide one. {@code knownAccount} is a client-side hint used to choose between
- * the /log and /reg prompts (the API does not reveal account existence).
+ * Client -&gt; server: encrypted credential (v3: server-scoped proof; v2 legacy: bearer token)
+ * using the server's ephemeral key (ECDH X25519 + HKDF-SHA256 + AES-256-GCM).
+ * An empty credential means authentication was unavailable.
  */
 public record AuthTokenPayload(int version, byte[] clientPublicKey, byte[] iv, byte[] ciphertext,
                                boolean knownAccount) implements CustomPacketPayload {

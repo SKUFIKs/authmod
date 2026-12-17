@@ -3,12 +3,12 @@ package ru.undermine.authmod.auth;
 import javax.annotation.Nullable;
 
 /**
- * Resolves the UnderMine API base URL used by the client:
+ * Resolves the authentication API base URL used by the client:
  * the launcher-provided {@code UNDERMINE_API_URL} environment variable wins over
  * the client config, so the launcher and the game always talk to the same API.
  */
 public final class ApiEndpoints {
-    public static final String DEFAULT_BASE_URL = "https://staging.undermine.click";
+    public static final String DEFAULT_BASE_URL = "https://api.example.com";
     public static final String ENV_API_BASE_URL = "UNDERMINE_API_URL";
 
     private ApiEndpoints() {
@@ -35,6 +35,26 @@ public final class ApiEndpoints {
 
     public static String validateEndpoint() {
         return AuthConfig.VALIDATE_ENDPOINT.get().trim();
+    }
+
+    public static String telegramConfirmEndpoint() {
+        return AuthConfig.TELEGRAM_CONFIRM_ENDPOINT.get().trim();
+    }
+
+    public static String telegramResendEndpoint() {
+        return AuthConfig.TELEGRAM_RESEND_ENDPOINT.get().trim();
+    }
+
+    public static String serverAssertionEndpoint() {
+        String fromLauncher = System.getenv("UNDERMINE_SERVER_ASSERTION_ENDPOINT");
+        if (fromLauncher != null && !fromLauncher.isBlank()) {
+            return fromLauncher.trim();
+        }
+        return AuthConfig.SERVER_ASSERTION_ENDPOINT.get().trim();
+    }
+
+    public static String serverAuthKeysUrl(String baseUrl, String serverId) {
+        return join(baseUrl, "/api/v1.0/servers/" + serverId + "/auth-keys");
     }
 
     public static int timeoutSeconds() {

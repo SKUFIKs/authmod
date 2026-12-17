@@ -9,7 +9,7 @@ import javax.annotation.Nullable;
 
 import net.minecraft.client.Minecraft;
 
-import ru.undermine.authmod.AuthMod;
+import ru.undermine.authmod.auth.AuthLog;
 
 /**
  * Locates the bearer token supplied by the UnderMine launcher.
@@ -126,7 +126,7 @@ public final class LauncherTokenProvider {
                 return clean(parts[1], "minecraft session");
             }
         } catch (Throwable t) {
-            AuthMod.LOGGER.debug("Session fallback is unavailable: {}", t.toString());
+            AuthLog.LOGGER.debug("Session fallback is unavailable: {}", t.toString());
         }
         return Optional.empty();
     }

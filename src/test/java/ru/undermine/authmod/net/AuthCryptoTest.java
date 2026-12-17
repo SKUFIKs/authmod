@@ -24,6 +24,21 @@ class AuthCryptoTest {
     }
 
     @Test
+    void roundTripsWithRawServerPublicKey() throws Exception {
+        AuthCrypto.PendingHandshake server = AuthCrypto.newHandshake();
+        byte[] rawServerKey = AuthCrypto.rawPublicKey(AuthCrypto.encodedPublicKey(server.keyPair()));
+
+        AuthCrypto.EncryptedToken encrypted = AuthCrypto.encryptForServer(
+                rawServerKey, server.nonce(), "proof.value.signature");
+
+        AuthCrypto.DecryptedToken decrypted = AuthCrypto.decryptFromClient(
+                server, encrypted.clientPublicKey(), encrypted.iv(), encrypted.ciphertext());
+
+        assertNotNull(decrypted);
+        assertEquals("proof.value.signature", decrypted.token());
+    }
+
+    @Test
     void roundTripsAnEmptyToken() throws Exception {
         AuthCrypto.PendingHandshake server = AuthCrypto.newHandshake();
         AuthCrypto.EncryptedToken encrypted = AuthCrypto.encryptForServer(
